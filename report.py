@@ -80,22 +80,37 @@ def variant_of(name, algo, word):
     return base
 
 
-def source_paths(algo, files):
+MAIN = re.compile(r'\bstatic\s+void\s+main\s*\(')
+
+
+def main_source(directory, files, content_of):
+    """The file of a Tenor source directory that holds the program: its only .tenor file, or the
+    one that defines main; (directory, True) when there is none."""
+    sources = sorted(f for f in files if f.startswith(directory + '/') and f.endswith('.tenor'))
+    if len(sources) > 1:
+        sources = [f for f in sources if MAIN.search(content_of(f) or '')]
+    return (sources[0], False) if len(sources) == 1 else (directory, True)
+
+
+def source_paths(algo, files, content_of):
     """Label -> (path of its source, True if a directory), from the files of an algorithm (paths
-    relative to the examples directory), with the labels bench.sh gives (-single suffix ignored)."""
+    relative to the examples directory), with the labels bench.sh gives (-single suffix ignored);
+    content_of(path) reads a file. A program of several files links to the one that holds it:
+    the main .tenor file of a Tenor directory, src/main.rs of a Cargo crate."""
     out = {}
     dirs = {f.split('/')[1] for f in files if f.count('/') >= 2}
     for d in dirs:
         if d == 'src':
-            out['tenor'] = (f'{algo}/src', True)
+            out['tenor'] = main_source(f'{algo}/src', files, content_of)
         elif d.startswith('src-'):
-            out['tenor-' + d[4:]] = (f'{algo}/{d}', True)
+            out['tenor-' + d[4:]] = main_source(f'{algo}/{d}', files, content_of)
     for lang, (sub, ext, word) in SOURCES.items():
         if ext is None:
             crates = {f.split('/')[2] for f in files if f.startswith(f'{algo}/{sub}/') and f.count('/') >= 3}
             for c in crates:
                 v = variant_of(c, algo, word)
-                out[f'{lang}-{v}' if v else lang] = (f'{algo}/{sub}/{c}', True)
+                crate = f'{algo}/{sub}/{c}'
+                out[f'{lang}-{v}' if v else lang] = (f'{crate}/src/main.rs', False) if f'{crate}/src/main.rs' in files else (crate, True)
             continue
         for f in files:
             if f.startswith(f'{algo}/{sub}/') and f.count('/') == 2 and f.endswith(ext):
@@ -106,14 +121,14 @@ def source_paths(algo, files):
     return out
 
 
-def attach_sources(data, files_of):
+def attach_sources(data, files_of, content_of):
     """Sets src (path of the source) and srcDir on every program of data; files_of(algo) lists the
-    files of an algorithm."""
+    files of an algorithm, content_of(path) reads one."""
     cache = {}
     for rows in data.get('tables', {}).values():
         for r in rows:
             if r['algo'] not in cache:
-                cache[r['algo']] = source_paths(r['algo'], files_of(r['algo']))
+                cache[r['algo']] = source_paths(r['algo'], files_of(r['algo']), content_of)
             for p in r['programs']:
                 hit = cache[r['algo']].get(p['name']) or cache[r['algo']].get(p['name'].removesuffix('-single'))
                 if hit:
@@ -157,7 +172,8 @@ def tagged_reports():
         d.pop('history', None)
         tree = (git('ls-tree', '-r', '--name-only', tag, '--', prefix or '.') or '').splitlines()
         tree = [f[len(prefix):] for f in tree if f.startswith(prefix)]
-        attach_sources(d, lambda algo: [f for f in tree if f.startswith(algo + '/')])
+        attach_sources(d, lambda algo: [f for f in tree if f.startswith(algo + '/')],
+                       lambda path: git('show', f'{tag}:{prefix}{path}'))
         if 'langInfo' not in d:
             replay_tag(tag, prefix, d)
         out.append({'tag': tag, 'tagDate': date, 'data': d})
@@ -325,7 +341,8 @@ for p in (p for r in multi + single for p in r['programs']):
     p.pop('build', None)   # summarized per language in langInfo; not shown per program
 attach_sources(data, lambda algo: [str(f.relative_to(ROOT)) for f in (ROOT / algo).rglob('*')
                                    if f.is_file() and 'bin' not in f.relative_to(ROOT).parts[1:2]
-                                   and 'target' not in f.parts])
+                                   and 'target' not in f.parts],
+               lambda path: read(ROOT / path))
 data['source'] = web_source()
 data['history'] = tagged_reports()
 payload = json.dumps(data, separators=(',', ':')).replace('</', '<\\/')
