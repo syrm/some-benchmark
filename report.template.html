@@ -19,6 +19,18 @@ body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Inter,system-
 .band{padding:clamp(24px,4vw,48px) max(4vw,16px);max-width:1240px;margin:0 auto}
 h1{font-size:clamp(28px,4vw,42px);line-height:1.08;letter-spacing:-.02em;margin:0 0 10px;text-wrap:balance;font-weight:700}
 .facts{color:var(--mute);margin:0;font-size:15px}
+.head{display:flex;flex-wrap:wrap;align-items:flex-start;justify-content:space-between;gap:8px 24px;margin-bottom:16px}
+.ver{position:relative;flex:none;margin-top:6px;display:inline-flex;align-items:center;border-radius:999px;background:var(--ink);color:var(--bg);font-size:16px;font-weight:700;white-space:nowrap;font-variant-numeric:tabular-nums}
+.ver[hidden]{display:none}
+.ver span{padding:8px 16px}
+.ver span:empty{display:none}
+.ver select{appearance:none;-webkit-appearance:none;font:inherit;color:inherit;background:transparent;border:0;border-radius:999px;min-height:44px;padding:0 40px 0 18px;cursor:pointer;max-width:min(22em,80vw);text-overflow:ellipsis}
+.ver select:focus-visible{outline:2px solid var(--r2);outline-offset:3px}
+.ver select option{color:var(--ink);background:var(--bg);font-weight:400}
+.ver.pick::after{content:"";position:absolute;right:18px;top:50%;width:7px;height:7px;margin-top:-6px;border-right:2px solid currentColor;border-bottom:2px solid currentColor;transform:rotate(45deg);pointer-events:none}
+.ver.past{background:var(--r3);color:#fff}
+.old{margin:0 0 6px;font-size:15px;font-weight:600;color:var(--r3)}
+.old:empty{display:none}
 .top{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:24px 40px;margin-top:28px;align-items:start}
 .ctl{display:grid;gap:14px}
 .seg{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
@@ -57,7 +69,8 @@ tr.det td{background:var(--soft);padding:12px 16px;white-space:normal}
 </head>
 <body>
 <header class="band">
-  <h1 id="title">Résultats des benchmarks</h1>
+  <div class="head"><h1 id="title">Résultats des benchmarks</h1><div class="ver" id="ver" hidden><span id="vtext"></span><select id="pick" aria-label="Version du rapport" hidden></select></div></div>
+  <p class="old" id="old"></p>
   <p class="facts" id="facts"></p>
   <div class="top">
     <div class="ctl">
@@ -78,8 +91,12 @@ tr.det td{background:var(--soft);padding:12px 16px;white-space:normal}
 <script type="application/json" id="data">/*DATA*/null</script>
 <script>
 {
-const D = JSON.parse(document.getElementById('data').textContent);
-const LANGS = D.langs;
+const ALL = JSON.parse(document.getElementById('data').textContent);
+// The current results, then the report of each git tag (most recent first), embedded by report.py.
+const VERSIONS = [{key: 'current', tag: '', data: ALL}].concat((ALL.history || []).map(h => ({key: 'tag:' + h.tag, tag: h.tag, tagDate: h.tagDate, data: h.data})));
+let sel = VERSIONS[0];
+let D = ALL;
+let LANGS = D.langs;
 const METRIC = {wall: {h: 'Temps réel (secondes, médiane, plus bas = mieux)', fmt: v => v.toFixed(v < 10 ? 3 : 2), unit: 's'},
                 cpu: {h: 'Temps CPU (secondes, médiane, plus bas = mieux)', fmt: v => v.toFixed(v < 10 ? 3 : 2), unit: 's'},
                 mem: {h: 'Mémoire résidente maximale (Mio, médiane, plus bas = mieux)', fmt: v => v < 10 ? v.toFixed(1) : v.toFixed(0), unit: 'Mio'}};
@@ -148,9 +165,36 @@ function render() {
   try { localStorage.setItem('bench-report', JSON.stringify({tbl: state.tbl, met: state.met})); } catch (e) {}
 }
 
-const runs = Math.max(...Object.values(D.tables).flat().flatMap(r => r.programs.map(p => p.runs)));
+function facts() {
+const runs = Math.max(0, ...Object.values(D.tables).flat().flatMap(r => r.programs.map(p => p.runs)));
 const cpu = D.cpu ? `BENCH_CPU=${D.cpu} (threads épinglés sur ${D.cpu} cœurs physiques)` : 'tous les cœurs';
+document.getElementById('ver').classList.toggle('past', !!sel.tag);
+document.getElementById('old').textContent = sel.tag ? `Vous regardez le rapport du tag ${sel.tag}` + (sel.tagDate ? ` (${sel.tagDate})` : '') + ', pas les derniers résultats.' : '';
 document.getElementById('facts').textContent = `${D.model}, ${cpu}. Mesuré le ${D.date} avec hyperfine : médiane de ${runs} exécutions après un échauffement, sortie vers /dev/null.`;
+}
+const pick = document.getElementById('pick');
+// One pill: the version alone, or, when git tags were embedded, a select of the versions styled as the pill.
+const vlabel = v => v.tag ? (v.data.version && v.data.version !== v.tag.replace(/^v/, '') ? `${v.tag} (version ${v.data.version})` : `Version ${v.tag.replace(/^v/, '')}`) + ' · tag' : (v.data.version ? `Version ${v.data.version}` : 'Derniers résultats') + ' · actuelle';
+const ver = document.getElementById('ver');
+if (VERSIONS.length > 1) {
+  pick.innerHTML = VERSIONS.map(v => `<option value="${esc(v.key)}">${esc(vlabel(v))}</option>`).join('');
+  pick.hidden = false;
+  ver.classList.add('pick');
+  ver.hidden = false;
+} else if (ALL.version) {
+  document.getElementById('vtext').textContent = `Version ${ALL.version}`;
+  ver.hidden = false;
+}
+pick.addEventListener('change', () => {
+  sel = VERSIONS.find(v => v.key === pick.value) || VERSIONS[0];
+  D = sel.data;
+  LANGS = D.langs || ALL.langs;
+  state.open = new Set();
+  if (!D.tables[state.tbl]) state.tbl = 'multi';
+  facts();
+  render();
+});
+facts();
 for (const g of ['tbl', 'met']) document.getElementById(g).addEventListener('click', e => {
   const b = e.target.closest('button'); if (b) { state[g] = b.dataset.v; render(); }
 });

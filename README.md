@@ -140,6 +140,19 @@ make bench ALGO=fasta BENCH_CPU=     # pas de limite : tous les processeurs
 make bench ALGO=fasta BENCH_PIN=0    # 8 threads, sans épinglage
 ```
 
+### Piles des threads virtuels Tenor : `TENOR_VT_STACK_RESERVE`
+
+`bench.sh` lance les programmes avec `TENOR_VT_STACK_RESERVE=512K` (le minimum accepté par le
+runtime, au lieu de 1M par défaut). Le runtime rend résidente une grande partie de la pile de
+chaque thread virtuel, même s'il ne fait que dormir : la mémoire de threadring et de
+virtualthreads est proportionnelle à cette réserve (deux fois moins à 512K, sans perte de
+vitesse). C'est un réglage du runtime, comme `GOMAXPROCS` pour Go ; pour mesurer avec le défaut
+du runtime :
+
+```sh
+make bench ALGO=threadring TENOR_VT_STACK_RESERVE=1M
+```
+
 ### Recalibrer les tailles
 
 ```sh
@@ -167,6 +180,22 @@ passer du tableau multi au tableau single, et du temps réel au temps CPU ou à 
 cliquer une ligne affiche tous ses programmes. Le fichier est autonome (CSS, script et données
 intégrés, aucune ressource externe) : il peut être envoyé ou ouvert hors ligne. Il est produit
 par `report.py` à partir de `report.template.html`.
+
+Le numéro de version affiché est la constante `VERSION` en haut de `report.py`.
+
+**Versions précédentes.** `make report` lit aussi, pour chaque tag git du dépôt, le
+`report.html` tel qu'il était commité à ce tag, et intègre ses données dans la page : un
+sélecteur « Voir » permet alors de passer des derniers résultats au rapport de n'importe quel
+tag (le plus récent en premier). Le fichier reste autonome. Pour figer une version :
+
+```sh
+make report
+git add report.html && git commit -m "Rapport 1.1"
+git tag v1.1                  # n'importe quel nom de tag
+```
+
+Les tags dont le commit ne contient pas de `report.html` sont ignorés ; sans tag, le sélecteur
+n'apparaît pas.
 
 ## Ajouter une implémentation
 

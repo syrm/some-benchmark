@@ -28,7 +28,7 @@ ARGS  ?=
 # Threads of every program, pinned to as many physical cores; BENCH_CPU= on the command line: no limit.
 BENCH_CPU ?= 8
 NATIVE_LANGS := tenor c rust zig nim
-export LANGS FILTER HYPERFINE_OPTS JAVA_OPTS BENCH_CPU BENCH_PIN TABLE ARGS_SINGLE MAX_TIME
+export LANGS FILTER HYPERFINE_OPTS JAVA_OPTS BENCH_CPU BENCH_PIN TABLE ARGS_SINGLE MAX_TIME TENOR_VT_STACK_RESERVE
 
 .PHONY: build check bench bench-native calibrate report clean list $(addprefix build-,$(ALGOS))
 

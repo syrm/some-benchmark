@@ -16,7 +16,8 @@
 # labels, e.g. '^(tenor|rust-7)$'), HYPERFINE_OPTS, JAVA_OPTS, TENORC (default tenorc),
 # BENCH_CPU (number of threads of every program, see below), BENCH_PIN (0: no pinning),
 # TABLE (multi or single: only that table), ARGS_SINGLE (size of the single-thread table),
-# MAX_TIME (seconds, default 5: slower implementations are left out of a table).
+# MAX_TIME (seconds, default 5: slower implementations are left out of a table),
+# TENOR_VT_STACK_RESERVE (default 512K, see below).
 #
 # BENCH_CPU=N: every multithreaded program reads BENCH_CPU in place of its processor count;
 # the runtimes get the same number (OMP_NUM_THREADS, RAYON_NUM_THREADS, GOMAXPROCS,
@@ -27,6 +28,12 @@ set -uo pipefail
 
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 TENORC=${TENORC:-tenorc}
+# Stack reserve of each Tenor virtual thread: 512K (the smallest accepted) in place of 1M. The
+# runtime makes a large part of every stack resident even for a thread that only sleeps, so the
+# memory of threadring and virtualthreads is proportional to it (half as much at 512K, no slower).
+# A runtime setting, like GOMAXPROCS or -XX:ActiveProcessorCount for the others; set it to 1M
+# for the runtime's default.
+export TENOR_VT_STACK_RESERVE=${TENOR_VT_STACK_RESERVE:-512K}
 FILTER=${FILTER:-}
 LANGS=${LANGS:-}
 JAVA_OPTS=${JAVA_OPTS:-}
