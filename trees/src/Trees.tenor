@@ -1,0 +1,48 @@
+/** Intensively allocated binary trees ("tree" workload of the memory prototype, depth 20). */
+public class Trees {
+    static final class Node {
+        Node left;
+        Node right;
+    }
+
+    static Node build(int32 depth) {
+        Node n = new Node();
+        if (depth > 0) {
+            n.left = build(depth - 1);
+            n.right = build(depth - 1);
+        }
+        return n;
+    }
+
+    static int64 count(Node n) {
+        int64 c = 1;
+        if (n.left != None) {
+            c = c + count(n.left);
+        }
+        if (n.right != None) {
+            c = c + count(n.right);
+        }
+        return c;
+    }
+
+    public static void main(String[] args) {
+        int32 depth = 20;
+        int64 start = System.nanoTime();
+        Node longLived = build(depth);
+        int64 total = 0;
+        uint64 nodes = (((uint64) 1) << (depth + 1)) - 1;
+        for (int32 d = 4; d <= depth; d = d + 2) {
+            uint64 iterations = ((uint64) 1) << (depth - d + 4);
+            for (uint64 i = 0; i < iterations; i = i + 1) {
+                Node t = build(d);
+                total = total + count(t);
+            }
+            nodes = nodes + iterations * ((((uint64) 1) << (d + 1)) - 1);
+        }
+        total = total + count(longLived);
+        int64 end = System.nanoTime();
+        System.out.println("checksum: " + total);
+        System.out.println("nodes: " + nodes);
+        System.err.println("time (ms): " + (end - start) / 1000000);
+    }
+}

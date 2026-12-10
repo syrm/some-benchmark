@@ -1,0 +1,650 @@
+import tenor.io.IOException;
+import tenor.util.Bytes;
+
+/**
+ * Benchmarks Game k-nucleotide, multithreaded:
+ * - Sequence THREE is read in 1 MiB blocks with SWAR header skipping and SWAR 8-byte-to-16-bit
+ *   packing into a 2-bit-per-nucleotide uint64[] (32 nucleotides per word, LSB-first).
+ * - Up to 8 worker threads (worker 0 on the main thread) process disjoint slices [from, to) of the
+ *   sequence. Each worker counts k = 18 and k = 12 in a reused open-addressed uint64[] hash table
+ *   (36-bit key << 28 | 28-bit count, 0 = empty, grown dynamically from 1024), then counts
+ *   k = 1, 2, 3, 4, 6 in a single fused pass over L1-resident uint32[] arrays.
+ * - The main thread sums the worker counts and formats the frequencies and occurrences.
+ */
+public class KNucleotide {
+    static uint64 encode(String nucleotides) {
+        uint8[] b = nucleotides.toUtf8();
+        uint64 key = 0;
+        for (uint64 i = 0; i < b.length; i = i + 1) {
+            key = (key << 2) | Sequence.code(b[i]);
+        }
+        return key;
+    }
+
+    static String decode(uint64 key, uint64 k) {
+        String letters = "ACTG";
+        StringBuilder b = new StringBuilder();
+        for (uint64 i = 0; i < k; i = i + 1) {
+            b.append(letters.charAt((key >> (2 * (k - 1 - i))) & 3));
+        }
+        return b.toString();
+    }
+
+    /** 100 * count / total in single precision, as the C and Rust programs compute it. */
+    static fp32 percent(int32 count, int64 total) {
+        fp32 hundred = 100.0;
+        return hundred * (fp32) count / (fp32) total;
+    }
+
+    /** Percentages of the k-nucleotides, by decreasing count then increasing key text. */
+    static String frequencies(uint64[] counts, uint64 k) {
+        uint64 n = 0;
+        int64 total = 0;
+        for (uint64 key = 0; key < counts.length; key = key + 1) {
+            if (counts[key] > 0) {
+                n = n + 1;
+                total = total + (int64) counts[key];
+            }
+        }
+        String[] names = new String[n];
+        uint64[] vals = new uint64[n];
+        uint64 idx = 0;
+        for (uint64 key = 0; key < counts.length; key = key + 1) {
+            if (counts[key] > 0) {
+                names[idx] = decode(key, k);
+                vals[idx] = counts[key];
+                idx = idx + 1;
+            }
+        }
+        // Insertion sort: at most 16 entries.
+        for (uint64 i = 1; i < n; i = i + 1) {
+            uint64 j = i;
+            while (j > 0 and (vals[j - 1] < vals[j] or (vals[j - 1] == vals[j] and names[j - 1].compareTo(names[j]) > 0))) {
+                String tn = names[j];
+                names[j] = names[j - 1];
+                names[j - 1] = tn;
+                uint64 tc = vals[j];
+                vals[j] = vals[j - 1];
+                vals[j - 1] = tc;
+                j = j - 1;
+            }
+        }
+        StringBuilder out = new StringBuilder();
+        for (uint64 i = 0; i < n; i = i + 1) {
+            out.append(names[i]).append(" ").append(Fixed.three((fp64) percent((int32) vals[i], total))).append("\n");
+        }
+        return out.append("\n").toString();
+    }
+
+    /** Worker processing k = 18, 12 (reused hash table) and fused k = 1, 2, 3, 4, 6 on [from, to). */
+    static final class Worker implements Runnable {
+        final uint64[] words;
+        final uint64 from;
+        final uint64 to;
+        final uint64 key3;
+        final uint64 key4;
+        final uint64 key6;
+        final uint64 key12;
+        final uint64 key18;
+
+        uint32[] c1;
+        uint32[] c2;
+        uint64 count3;
+        uint64 count4;
+        uint64 count6;
+        uint64 count12;
+        uint64 count18;
+
+        Worker(uint64[] words, uint64 from, uint64 to,
+                uint64 key3, uint64 key4, uint64 key6, uint64 key12, uint64 key18) {
+            this.words = words;
+            this.from = from;
+            this.to = to;
+            this.key3 = key3;
+            this.key4 = key4;
+            this.key6 = key6;
+            this.key12 = key12;
+            this.key18 = key18;
+        }
+
+        public void run() {
+            PackedTable table = new PackedTable();
+            table.count(words, from, to, 18);
+            count18 = table.get(key18);
+
+            table.clear();
+            table.count(words, from, to, 12);
+            count12 = table.get(key12);
+
+            countSmall();
+        }
+
+        private void countSmall() {
+            uint32[] a1 = new uint32[4];
+            uint32[] a2 = new uint32[16];
+            uint32[] a3 = new uint32[64];
+            uint32[] a4 = new uint32[256];
+            uint32[] a6 = new uint32[4096];
+            if (from < to) {
+                uint64 w = 0;
+                if (from > 0) {
+                    uint64 seedStart = from >= 5 ? from - 5 : 0;
+                    for (uint64 i = seedStart; i < from; i = i + 1) {
+                        w = ((w << 2) | Sequence.get(words, i)) & 4095;
+                    }
+                }
+                uint64 pos = from;
+                while (pos < to and pos < 5) {
+                    w = ((w << 2) | Sequence.get(words, pos)) & 4095;
+                    a1[w & 3] = a1[w & 3] + 1;
+                    if (pos >= 1) {
+                        a2[w & 15] = a2[w & 15] + 1;
+                    }
+                    if (pos >= 2) {
+                        a3[w & 63] = a3[w & 63] + 1;
+                    }
+                    if (pos >= 3) {
+                        a4[w & 255] = a4[w & 255] + 1;
+                    }
+                    pos = pos + 1;
+                }
+                if (pos < to) {
+                    uint64 bitOff = (pos & 31) << 1;
+                    if (bitOff != 0) {
+                        uint64 wi = pos >> 5;
+                        uint64 endPrologue = (wi + 1) << 5;
+                        if (endPrologue > to) {
+                            endPrologue = to;
+                        }
+                        uint64 word = words[wi] >> bitOff;
+                        for (uint64 i = pos; i < endPrologue; i = i + 1) {
+                            w = ((w << 2) | (word & 3)) & 4095;
+                            word = word >> 2;
+                            a1[w & 3] = a1[w & 3] + 1;
+                            a2[w & 15] = a2[w & 15] + 1;
+                            a3[w & 63] = a3[w & 63] + 1;
+                            a4[w & 255] = a4[w & 255] + 1;
+                            a6[w] = a6[w] + 1;
+                        }
+                        pos = endPrologue;
+                    }
+                    if (pos < to) {
+                        uint64 fullEnd = to >> 5;
+                        uint64 wi = pos >> 5;
+                        while (wi < fullEnd) {
+                            uint64 word = words[wi];
+                            for (uint64 b = 0; b < 32; b = b + 1) {
+                                w = ((w << 2) | (word & 3)) & 4095;
+                                word = word >> 2;
+                                a1[w & 3] = a1[w & 3] + 1;
+                                a2[w & 15] = a2[w & 15] + 1;
+                                a3[w & 63] = a3[w & 63] + 1;
+                                a4[w & 255] = a4[w & 255] + 1;
+                                a6[w] = a6[w] + 1;
+                            }
+                            wi = wi + 1;
+                        }
+                        pos = wi << 5;
+                        if (pos < to) {
+                            uint64 word = words[wi];
+                            for (uint64 i = pos; i < to; i = i + 1) {
+                                w = ((w << 2) | (word & 3)) & 4095;
+                                word = word >> 2;
+                                a1[w & 3] = a1[w & 3] + 1;
+                                a2[w & 15] = a2[w & 15] + 1;
+                                a3[w & 63] = a3[w & 63] + 1;
+                                a4[w & 255] = a4[w & 255] + 1;
+                                a6[w] = a6[w] + 1;
+                            }
+                        }
+                    }
+                }
+            }
+            c1 = a1;
+            c2 = a2;
+            count3 = (uint64) a3[key3];
+            count4 = (uint64) a4[key4];
+            count6 = (uint64) a6[key6];
+        }
+    }
+
+    /** BENCH_CPU when it holds a positive number, else the logical processors available to the process
+     * (its affinity mask included). */
+    static uint64 processors() {
+        String value = System.getenv("BENCH_CPU");
+        if (value != None and (not value.isEmpty())) {
+            try {
+                int64 n = Numbers.parseInt64(value);
+                if (n > 0) {
+                    return (uint64) n;
+                }
+            } catch (NumberFormatException e) {
+            }
+        }
+        return (uint64) Runtime.getRuntime().availableProcessors();
+    }
+
+    public static void main(String[] args) throws IOException, InterruptedException {
+        Sequence s = Sequence.read(">THREE");
+        uint64 key3 = encode("GGT");
+        uint64 key4 = encode("GGTA");
+        uint64 key6 = encode("GGTATT");
+        uint64 key12 = encode("GGTATTTTAATT");
+        uint64 key18 = encode("GGTATTTTAATTTATAGT");
+
+        uint64 threads = processors();
+        if (threads > 8) {
+            threads = 8;
+        }
+        if (threads == 0) {
+            threads = 1;
+        }
+
+        Worker[] workers = new Worker[threads];
+        for (uint64 t = 0; t < threads; t = t + 1) {
+            uint64 from = (s.length * t) / threads;
+            uint64 to = (s.length * (t + 1)) / threads;
+            workers[t] = new Worker(s.words, from, to, key3, key4, key6, key12, key18);
+        }
+
+        Thread[] running = new Thread[threads - 1];
+        for (uint64 t = 1; t < threads; t = t + 1) {
+            running[t - 1] = new Thread(workers[t]);
+            running[t - 1].start();
+        }
+        workers[0].run();
+        for (uint64 t = 1; t < threads; t = t + 1) {
+            running[t - 1].join();
+        }
+
+        uint64[] total1 = new uint64[4];
+        uint64[] total2 = new uint64[16];
+        uint64 total3 = 0;
+        uint64 total4 = 0;
+        uint64 total6 = 0;
+        uint64 total12 = 0;
+        uint64 total18 = 0;
+        for (uint64 t = 0; t < threads; t = t + 1) {
+            Worker w = workers[t];
+            for (uint64 i = 0; i < 4; i = i + 1) {
+                total1[i] = total1[i] + (uint64) w.c1[i];
+            }
+            for (uint64 i = 0; i < 16; i = i + 1) {
+                total2[i] = total2[i] + (uint64) w.c2[i];
+            }
+            total3 = total3 + w.count3;
+            total4 = total4 + w.count4;
+            total6 = total6 + w.count6;
+            total12 = total12 + w.count12;
+            total18 = total18 + w.count18;
+        }
+
+        StringBuilder out = new StringBuilder();
+        out.append(frequencies(total1, 1));
+        out.append(frequencies(total2, 2));
+        out.append(total3).append("\tGGT\n");
+        out.append(total4).append("\tGGTA\n");
+        out.append(total6).append("\tGGTATT\n");
+        out.append(total12).append("\tGGTATTTTAATT\n");
+        out.append(total18).append("\tGGTATTTTAATTTATAGT\n");
+        System.out.print(out.toString());
+        System.out.flush();
+    }
+}
+
+/**
+ * Open-addressed hash table packed into a single uint64[] array:
+ * each occupied slot stores (key << 28) | count (count >= 1), and 0 denotes an empty slot.
+ * Starts at capacity 1024 and doubles at 62.5% load (keeping 139,968 entries in 262,144 slots = 2 MiB).
+ */
+final class PackedTable {
+    static final uint64 HASH_MULT = 0x9E3779B97F4A7C15;
+    static final uint64 COUNT_MASK = 0x0FFFFFFF;
+
+    uint64[] slots;
+    uint64 slotMask;
+    uint64 shift;
+    uint64 size;
+    uint64 limit;
+
+    PackedTable() {
+        uint64 cap = 1024;
+        slots = new uint64[cap];
+        slotMask = cap - 1;
+        shift = 54;
+        size = 0;
+        limit = (cap >> 1) + (cap >> 3);
+    }
+
+    void clear() {
+        uint64[] s = slots;
+        uint64 n = s.length;
+        for (uint64 i = 0; i < n; i = i + 1) {
+            s[i] = 0;
+        }
+        size = 0;
+    }
+
+    uint64 get(uint64 key) {
+        uint64[] s = slots;
+        uint64 m = slotMask;
+        uint64 h = ((key ^ (key >> 18)) * HASH_MULT) >> shift;
+        while (true) {
+            uint64 entry = s[h];
+            if (entry == 0) {
+                return 0;
+            }
+            if ((entry >> 28) == key) {
+                return entry & COUNT_MASK;
+            }
+            h = (h + 1) & m;
+        }
+    }
+
+    private void grow() {
+        uint64[] oldSlots = slots;
+        uint64 oldCap = oldSlots.length;
+        uint64 newCap = oldCap * 2;
+        uint64 newMask = newCap - 1;
+        uint64 newShift = shift - 1;
+        uint64[] newSlots = new uint64[newCap];
+        for (uint64 i = 0; i < oldCap; i = i + 1) {
+            uint64 entry = oldSlots[i];
+            if (entry != 0) {
+                uint64 key = entry >> 28;
+                uint64 h = ((key ^ (key >> 18)) * HASH_MULT) >> newShift;
+                while (newSlots[h] != 0) {
+                    h = (h + 1) & newMask;
+                }
+                newSlots[h] = entry;
+            }
+        }
+        slots = newSlots;
+        slotMask = newMask;
+        shift = newShift;
+        limit = (newCap >> 1) + (newCap >> 3);
+    }
+
+    /** Counts all k-mers ending at positions [from, to) (skipping positions < k - 1). */
+    void count(uint64[] words, uint64 from, uint64 to, uint64 k) {
+        uint64 start = from < (k - 1) ? (k - 1) : from;
+        if (start >= to) {
+            return;
+        }
+        uint64 keyMask = (((uint64) 1) << (2 * k)) - 1;
+        uint64 key = 0;
+        for (uint64 i = start + 1 - k; i < start; i = i + 1) {
+            key = (key << 2) | Sequence.get(words, i);
+        }
+
+        uint64[] s = slots;
+        uint64 m = slotMask;
+        uint64 sh = shift;
+        uint64 sz = size;
+        uint64 lim = limit;
+
+        uint64 bitOff = (start & 31) << 1;
+        if (bitOff != 0) {
+            uint64 wi = start >> 5;
+            uint64 endPrologue = (wi + 1) << 5;
+            if (endPrologue > to) {
+                endPrologue = to;
+            }
+            uint64 word = words[wi] >> bitOff;
+            for (uint64 i = start; i < endPrologue; i = i + 1) {
+                key = ((key << 2) | (word & 3)) & keyMask;
+                word = word >> 2;
+                uint64 h = ((key ^ (key >> 18)) * HASH_MULT) >> sh;
+                while (true) {
+                    uint64 entry = s[h];
+                    if (entry == 0) {
+                        s[h] = (key << 28) | 1;
+                        sz = sz + 1;
+                        if (sz >= lim) {
+                            size = sz;
+                            grow();
+                            s = slots;
+                            m = slotMask;
+                            sh = shift;
+                            lim = limit;
+                        }
+                        break;
+                    }
+                    if ((entry >> 28) == key) {
+                        s[h] = entry + 1;
+                        break;
+                    }
+                    h = (h + 1) & m;
+                }
+            }
+            start = endPrologue;
+        }
+
+        if (start < to) {
+            uint64 fullEnd = to >> 5;
+            uint64 wi = start >> 5;
+            while (wi < fullEnd) {
+                uint64 word = words[wi];
+                for (uint64 b = 0; b < 32; b = b + 1) {
+                    key = ((key << 2) | (word & 3)) & keyMask;
+                    word = word >> 2;
+                    uint64 h = ((key ^ (key >> 18)) * HASH_MULT) >> sh;
+                    while (true) {
+                        uint64 entry = s[h];
+                        if (entry == 0) {
+                            s[h] = (key << 28) | 1;
+                            sz = sz + 1;
+                            if (sz >= lim) {
+                                size = sz;
+                                grow();
+                                s = slots;
+                                m = slotMask;
+                                sh = shift;
+                                lim = limit;
+                            }
+                            break;
+                        }
+                        if ((entry >> 28) == key) {
+                            s[h] = entry + 1;
+                            break;
+                        }
+                        h = (h + 1) & m;
+                    }
+                }
+                wi = wi + 1;
+            }
+            start = wi << 5;
+            if (start < to) {
+                uint64 word = words[wi];
+                for (uint64 i = start; i < to; i = i + 1) {
+                    key = ((key << 2) | (word & 3)) & keyMask;
+                    word = word >> 2;
+                    uint64 h = ((key ^ (key >> 18)) * HASH_MULT) >> sh;
+                    while (true) {
+                        uint64 entry = s[h];
+                        if (entry == 0) {
+                            s[h] = (key << 28) | 1;
+                            sz = sz + 1;
+                            if (sz >= lim) {
+                                size = sz;
+                                grow();
+                                s = slots;
+                                m = slotMask;
+                                sh = shift;
+                                lim = limit;
+                            }
+                            break;
+                        }
+                        if ((entry >> 28) == key) {
+                            s[h] = entry + 1;
+                            break;
+                        }
+                        h = (h + 1) & m;
+                    }
+                }
+            }
+        }
+        size = sz;
+    }
+}
+
+/** 2-bit packed nucleotide sequence (32 nucleotides per uint64, LSB-first) read from stdin. */
+final class Sequence {
+    uint64[] words;
+    uint64 length;
+
+    /** a 0, c 1, t 2, g 3 (bits 1 and 2 of the ASCII code, upper or lower case). */
+    static uint64 code(uint8 c) {
+        return ((uint64) c >> 1) & 3;
+    }
+
+    /** Returns the 2-bit code at nucleotide index i. */
+    static uint64 get(uint64[] words, uint64 i) {
+        return (words[i >> 5] >> ((i & 31) << 1)) & 3;
+    }
+
+    private static uint64[] ensureWords(uint64[] words, uint64 used, uint64 needed) {
+        if (needed <= words.length) {
+            return words;
+        }
+        uint64 newCap = words.length * 2;
+        while (newCap < needed) {
+            newCap = newCap * 2;
+        }
+        uint64[] bigger = new uint64[newCap];
+        System.arraycopy(words, 0, bigger, 0, used);
+        return bigger;
+    }
+
+    /**
+     * Reads standard input in 1 MiB blocks, skips headers using SWAR scan for '>', and packs the
+     * sequence following the header starting with prefix into 2-bit codes in words[].
+     */
+    static Sequence read(String prefix) throws IOException {
+        Sequence s = new Sequence();
+        uint64[] words = new uint64[1 << 16];
+        uint64 wordIdx = 0;
+        uint64 acc = 0;
+        uint64 shift = 0;
+        uint64 length = 0;
+
+        uint8[] p = prefix.toUtf8();
+        uint8[] buffer = new uint8[1 << 20];
+        boolean lineStart = true;
+        boolean header = false;
+        boolean matching = false;
+        uint64 matched = 0;
+        boolean inside = false;
+        boolean done = false;
+
+        while (not done) {
+            (uint64 n, boolean end) = System.in.read(buffer, 0, buffer.length);
+            if (end) {
+                break;
+            }
+            if (inside) {
+                words = ensureWords(words, wordIdx, wordIdx + (n >> 5) + 2);
+            }
+            uint64 i = 0;
+            while (i < n) {
+                if (inside) {
+                    while (i + 8 <= n) {
+                        uint64 chunk = Bytes.getUInt64LE(buffer, i);
+                        if ((chunk & 0x4040404040404040) != 0x4040404040404040) {
+                            break;
+                        }
+                        lineStart = false;
+                        uint64 t = (chunk >> 1) & 0x0303030303030303;
+                        t = (t | (t >> 6)) & 0x000F000F000F000F;
+                        t = (t | (t >> 12)) & 0x000000FF000000FF;
+                        uint64 packed16 = (t | (t >> 24)) & 0xFFFF;
+                        acc = acc | (packed16 << shift);
+                        shift = shift + 16;
+                        if (shift >= 64) {
+                            words[wordIdx] = acc;
+                            wordIdx = wordIdx + 1;
+                            shift = shift - 64;
+                            acc = shift == 0 ? 0 : (packed16 >> (16 - shift));
+                        }
+                        length = length + 8;
+                        i = i + 8;
+                    }
+                    while (i < n) {
+                        uint8 c = buffer[i];
+                        i = i + 1;
+                        if (c == 10) {
+                            lineStart = true;
+                            break;
+                        }
+                        if (c == 13) {
+                            continue;
+                        }
+                        if (lineStart and c == 62) {
+                            done = true;
+                            break;
+                        }
+                        lineStart = false;
+                        uint64 code = ((uint64) c >> 1) & 3;
+                        acc = acc | (code << shift);
+                        shift = shift + 2;
+                        if (shift == 64) {
+                            words[wordIdx] = acc;
+                            wordIdx = wordIdx + 1;
+                            acc = 0;
+                            shift = 0;
+                        }
+                        length = length + 1;
+                    }
+                    if (done) {
+                        break;
+                    }
+                } else if (header) {
+                    uint8 c = buffer[i];
+                    i = i + 1;
+                    if (c == 10) {
+                        lineStart = true;
+                        header = false;
+                        if (matching and matched == p.length) {
+                            inside = true;
+                            words = ensureWords(words, wordIdx, wordIdx + ((n - i) >> 5) + 2);
+                        }
+                    } else if (matching) {
+                        if (matched < p.length) {
+                            if (c == p[matched]) {
+                                matched = matched + 1;
+                            } else {
+                                matching = false;
+                            }
+                        }
+                    }
+                } else {
+                    while (i + 8 <= n) {
+                        uint64 x = Bytes.getUInt64LE(buffer, i) ^ 0x3E3E3E3E3E3E3E3E;
+                        if (((x - 0x0101010101010101) & (x ^ 0xFFFFFFFFFFFFFFFF) & 0x8080808080808080) != 0) {
+                            break;
+                        }
+                        i = i + 8;
+                    }
+                    while (i < n and buffer[i] != 62) {
+                        i = i + 1;
+                    }
+                    if (i < n) {
+                        lineStart = false;
+                        header = true;
+                        matching = p.length > 0 and p[0] == 62;
+                        matched = matching ? 1 : 0;
+                        i = i + 1;
+                    }
+                }
+            }
+        }
+        if (shift > 0) {
+            words = ensureWords(words, wordIdx, wordIdx + 1);
+            words[wordIdx] = acc;
+            wordIdx = wordIdx + 1;
+        }
+        s.words = words;
+        s.length = length;
+        return s;
+    }
+}

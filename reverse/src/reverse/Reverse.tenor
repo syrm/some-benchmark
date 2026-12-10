@@ -1,0 +1,110 @@
+import tenor.interop.NativeBuffer;
+import tenor.interop.Span;
+import tenor.math.Numbers;
+import tenor.security.SecureRandom;
+import tenor.util.concurrent.AtomicInt64;
+
+/**
+ * One worker: repeatedly draws a random 256-bit scalar and derives its public key through the native
+ * library, until it has produced the requested number of keypairs. The per-thread secret and public
+ * buffers are native regions reused across iterations, so the hot loop makes no allocation.
+ */
+class Worker implements Runnable {
+    private final AtomicInt64 total;
+    private final int64 keys;
+
+    Worker(AtomicInt64 total, int64 keys) {
+        this.total = total;
+        this.keys = keys;
+    }
+
+    public void run() {
+        SecureRandom random = new SecureRandom();
+        uint8[] scalar = new uint8[32];
+        try (NativeBuffer secBuf = NativeBuffer.allocateZeroed(32, 8);
+             NativeBuffer pubBuf = NativeBuffer.allocateZeroed(65, 8)) {
+            Span sec = secBuf.span();
+            Span pub = pubBuf.span();
+            int64 produced = 0;
+            while (produced < keys) {
+                random.nextBytes(scalar);
+                sec.copyFrom(scalar, 0, 0, 32);
+                if (Secp256k1.derive(sec, pub)) {
+                    produced = produced + 1;
+                }
+            }
+            total.addAndGet(produced);
+        }
+    }
+}
+
+/**
+ * secp256k1 keypair-generation throughput benchmark with native hardware-accelerated crypto and
+ * multithreading. A port of a Java program that searched for a secret key matching a set of public
+ * keys; the search is kept out, as inverting secp256k1 is computationally infeasible (a 2^256 key
+ * space), so what remains is the measurable part: how fast the machine derives public keys.
+ *
+ * Arguments: [threads] [keys-per-thread]. The total number of keypairs (threads x keys-per-thread) is
+ * printed to standard output and is deterministic; the measured rate (keys/s) goes to standard error,
+ * as the benchmark examples do. A fixed check of the generator point validates the native binding.
+ */
+public class Reverse {
+    private static final String HEX = "0123456789abcdef";
+
+    private static String toHex(uint8[] bytes) {
+        StringBuilder sb = new StringBuilder();
+        for (uint64 i = 0; i < bytes.length; i = i + 1) {
+            int32 v = (int32) bytes[i];
+            sb.append(HEX.charAt((uint64) ((v >> 4) & 0xF)));
+            sb.append(HEX.charAt((uint64) (v & 0xF)));
+        }
+        return sb.toString();
+    }
+
+    public static void main(String[] args) {
+        int32 threads = args.length > 0 ? Numbers.parseInt32(args[0]) : 4;
+        int64 perThread = args.length > 1 ? Numbers.parseInt64(args[1]) : 50000;
+        if (threads <= 0) {
+            System.out.println("Number of threads must be positive");
+            System.exit(0);
+        }
+        Secp256k1.init();
+
+        // Deterministic check: the public key of the scalar 1 is the secp256k1 generator point G.
+        uint8[] one = new uint8[32];
+        one[31] = 1;
+        uint8[] generator = new uint8[65];
+        try (NativeBuffer secBuf = NativeBuffer.copyOf(one, 8);
+             NativeBuffer pubBuf = NativeBuffer.allocateZeroed(65, 8)) {
+            Span sec = secBuf.span();
+            Span pub = pubBuf.span();
+            if (not Secp256k1.derive(sec.asReadOnly(), pub)) {
+                throw new IllegalStateException("derivation of the generator point failed");
+            }
+            pub.copyTo(0, generator, 0, 65);
+        }
+        System.out.println("G = " + toHex(generator));
+
+        AtomicInt64 total = new AtomicInt64(0);
+        Thread[] pool = new Thread[threads];
+        int64 start = System.nanoTime();
+        for (int32 i = 0; i < threads; i = i + 1) {
+            pool[i] = new Thread(new Worker(total, perThread));
+            pool[i].start();
+        }
+        for (int32 i = 0; i < threads; i = i + 1) {
+            try {
+                pool[i].join();
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+        }
+        int64 elapsed = System.nanoTime() - start;
+        int64 count = total.get();
+        System.out.println(threads + " threads x " + perThread + " = " + count + " keypairs");
+
+        fp64 seconds = (fp64) elapsed / 1000000000.0;
+        int64 rate = seconds > 0.0 ? (int64) ((fp64) count / seconds) : 0;
+        System.err.println(count + " keypairs in " + seconds + " s, " + rate + " keys/s on " + threads + " threads");
+    }
+}

@@ -1,0 +1,201 @@
+import tenor.math.Numbers;
+
+/**
+ * Benchmarks Game fasta, multithreaded like the Rust #9 program: the random sequences are cut into
+ * blocks of 1024 lines. Worker threads take the blocks in turn: the random numbers of a block are
+ * generated in sequence order (one thread at a time, the generator is sequential), then each
+ * thread selects the nucleotides of its block with a linear search of the cumulative
+ * probabilities and formats its lines in parallel with the others, and the blocks are written in
+ * order.
+ */
+public class Fasta {
+    static final int32 IM = 139968;
+    static final int32 IA = 3877;
+    static final int32 IC = 29573;
+    static final uint64 LINE = 60;
+    static final uint64 BLOCK_LINES = 1024;
+    static final uint64 BLOCK = LINE * BLOCK_LINES;
+
+    static final String ALU =
+        "GGCCGGGCGCGGTGGCTCACGCCTGTAATCCCAGCACTTTGG"
+        + "GAGGCCGAGGCGGGCGGATCACCTGAGGTCAGGAGTTCGAGA"
+        + "CCAGCCTGGCCAACATGGTGAAACCCCGTCTCTACTAAAAAT"
+        + "ACAAAAATTAGCCGGGCGTGGTGGCGCGCGCCTGTAATCCCA"
+        + "GCTACTCGGGAGGCTGAGGCAGGAGAATCGCTTGAACCCGGG"
+        + "AGGCGGAGGTTGCAGTGAGCCGAGATCGCGCCACTGCACTCC"
+        + "AGCCTGGGCGACAGAGCGAGACTCCGTCTCAAAAA";
+
+    /** Shared generator state and the turns of the blocks (generation, then output). */
+    static final class Shared {
+        final Object generation = new Object();
+        final Object output = new Object();
+        int32 seed = 42;
+        uint64 generateTurn;
+        uint64 writeTurn;
+    }
+
+    /** One random sequence: count nucleotides drawn from symbols with cumulative probabilities. */
+    static final class Sequence {
+        final uint8[] symbols;
+        final fp64[] cumulative;
+        final uint64 count;
+
+        Sequence(String symbols, fp64[] probabilities, uint64 count) {
+            this.symbols = symbols.toUtf8();
+            this.cumulative = new fp64[probabilities.length];
+            fp64 sum = 0.0;
+            for (uint64 i = 0; i < probabilities.length; i = i + 1) {
+                sum = sum + probabilities[i];
+                cumulative[i] = sum;
+            }
+            this.count = count;
+        }
+    }
+
+    static final class Worker implements Runnable {
+        final Shared shared;
+        final Sequence sequence;
+        final uint64 first;
+        final uint64 stride;
+
+        Worker(Shared shared, Sequence sequence, uint64 first, uint64 stride) {
+            this.shared = shared;
+            this.sequence = sequence;
+            this.first = first;
+            this.stride = stride;
+        }
+
+        public void run() {
+            int32[] random = new int32[BLOCK];
+            uint8[] text = new uint8[BLOCK + BLOCK_LINES];
+            uint8[] symbols = sequence.symbols;
+            fp64[] cumulative = sequence.cumulative;
+            uint64 last = symbols.length - 1;
+            uint64 total = sequence.count;
+            uint64 block = first;
+            try {
+                while (block * BLOCK < total) {
+                    uint64 start = block * BLOCK;
+                    uint64 n = total - start < BLOCK ? total - start : BLOCK;
+                    synchronized (shared.generation) {
+                        while (shared.generateTurn != block) {
+                            shared.generation.wait();
+                        }
+                        int32 seed = shared.seed;
+                        for (uint64 i = 0; i < n; i = i + 1) {
+                            seed = (seed * IA + IC) % IM;
+                            random[i] = seed;
+                        }
+                        shared.seed = seed;
+                        shared.generateTurn = block + 1;
+                        shared.generation.notifyAll();
+                    }
+                    uint64 k = 0;
+                    uint64 column = 0;
+                    for (uint64 i = 0; i < n; i = i + 1) {
+                        fp64 r = (fp64) random[i] / (fp64) IM;
+                        uint64 j = 0;
+                        while (j < last and cumulative[j] <= r) {
+                            j = j + 1;
+                        }
+                        text[k] = symbols[j];
+                        k = k + 1;
+                        column = column + 1;
+                        if (column == LINE) {
+                            text[k] = 10;
+                            k = k + 1;
+                            column = 0;
+                        }
+                    }
+                    if (column != 0) {
+                        text[k] = 10;
+                        k = k + 1;
+                    }
+                    synchronized (shared.output) {
+                        while (shared.writeTurn != block) {
+                            shared.output.wait();
+                        }
+                        System.out.write(text, 0, k);
+                        shared.writeTurn = block + 1;
+                        shared.output.notifyAll();
+                    }
+                    block = block + stride;
+                }
+            } catch (InterruptedException e) {
+                throw new IllegalStateException("interrupted");
+            }
+        }
+    }
+
+    static void random(String header, Sequence sequence, Shared shared, uint64 threads) throws InterruptedException {
+        System.out.print(header);
+        shared.generateTurn = 0;
+        shared.writeTurn = 0;
+        Thread[] running = new Thread[threads];
+        for (uint64 t = 0; t < threads; t = t + 1) {
+            running[t] = new Thread(new Worker(shared, sequence, t, threads));
+            running[t].start();
+        }
+        for (uint64 t = 0; t < threads; t = t + 1) {
+            running[t].join();
+        }
+    }
+
+    /** The ALU sequence repeated over count nucleotides, in lines of 60. */
+    static void repeat(String header, uint64 count) {
+        System.out.print(header);
+        uint8[] alu = ALU.toUtf8();
+        uint64 len = alu.length;
+        // One period of the formatted text: len lines of 60 nucleotides cover len * 60 nucleotides.
+        uint8[] period = new uint8[len * (LINE + 1)];
+        uint64 k = 0;
+        for (uint64 line = 0; line < len; line = line + 1) {
+            for (uint64 c = 0; c < LINE; c = c + 1) {
+                period[k] = alu[(line * LINE + c) % len];
+                k = k + 1;
+            }
+            period[k] = 10;
+            k = k + 1;
+        }
+        uint64 periods = count / (len * LINE);
+        for (uint64 p = 0; p < periods; p = p + 1) {
+            System.out.write(period);
+        }
+        uint64 rest = count - periods * len * LINE;
+        uint64 bytes = rest + rest / LINE;
+        if (bytes > 0) {
+            System.out.write(period, 0, bytes);
+        }
+        if (rest % LINE != 0) {
+            System.out.print("\n");
+        }
+    }
+
+    /** BENCH_CPU when it holds a positive number, else the logical processors available to the process
+     * (its affinity mask included). */
+    static uint64 processors() {
+        String value = System.getenv("BENCH_CPU");
+        if (value != None and (not value.isEmpty())) {
+            try {
+                int64 n = Numbers.parseInt64(value);
+                if (n > 0) {
+                    return (uint64) n;
+                }
+            } catch (NumberFormatException e) {
+            }
+        }
+        return (uint64) Runtime.getRuntime().availableProcessors();
+    }
+
+    public static void main(String[] args) throws InterruptedException {
+        uint64 n = args.length > 0 ? (uint64) Numbers.parseInt64(args[0]) : 25000000;
+        uint64 threads = processors();
+        Shared shared = new Shared();
+        repeat(">ONE Homo sapiens alu\n", n * 2);
+        fp64[] iub = [0.27, 0.12, 0.12, 0.27, 0.02, 0.02, 0.02, 0.02, 0.02, 0.02, 0.02, 0.02, 0.02, 0.02, 0.02];
+        random(">TWO IUB ambiguity codes\n", new Sequence("acgtBDHKMNRSVWY", iub, n * 3), shared, threads);
+        fp64[] homo = [0.3029549426680, 0.1979883004921, 0.1975473066391, 0.3015094502008];
+        random(">THREE Homo sapiens frequency\n", new Sequence("acgt", homo, n * 5), shared, threads);
+        System.out.flush();
+    }
+}

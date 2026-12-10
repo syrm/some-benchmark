@@ -1,0 +1,30 @@
+# Sizes of `make bench`, one line per algorithm:
+#   algo | multi-thread size | single-thread size | single-threaded implementations
+#
+# The sizes are written by `make calibrate`: the smallest of the ladder of bench.sh on which the
+# fastest implementation of the table runs at least ~60 ms; implementations slower than
+# MAX_TIME (5 s) on them are left out of the table at bench time. For knucleotide, regexredux
+# and revcomp a size is the N of the fasta output given as input. "-": no such table; "none": no
+# argument.
+#
+# The last column is kept by hand: the labels of the implementations that use a single thread
+# by design (besides the *-single ones, always single-threaded). Measuring them is not reliable:
+# the JIT and GC threads of Java or Go raise single-threaded programs above 100 % CPU while some
+# multithreaded programs barely exceed it. "all": one table for every implementation (programs
+# single-threaded by design, or concurrency benchmarks), at the multi-thread size.
+bignums        | none     | -       | all
+binarytrees    | 19       | 17      | tenor-layout tenor-regions zig-1
+fannkuchredux  | 12       | 10      | 
+fasta          | 100000000 | 25000000 | c-3 tenor zig-1
+jsonparse      | 25000    | -       | all
+jsonserialize  | 25000    | -       | all
+knucleotide    | 2500000  | -       | 
+mandelbrot     | 16000    | 4000    | zig-1
+nbody          | 2500000  | -       | all
+pidigits       | 5000     | -       | all
+regexredux     | 1000000  | -       | 
+revcomp        | 25000000 | -       | 
+spectralnorm   | 5500     | 2000    | 
+threadring     | 1000000  | -       | all
+virtualthreads | 100000   | -       | all
+zstd           | 2 1      | -       | all

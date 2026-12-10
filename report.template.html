@@ -1,0 +1,166 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Benchmarks par langage</title>
+<meta name="claude:search" content="Tableau de résultats de benchmarks (Benchmarks Game et autres) comparant Tenor, C, Rust, Zig, Nim, Go, Java, C# et Python. Une ligne par benchmark, une colonne par langage, chaque cellule colorée selon son rang (1er, 2e, 3e, dernier). On bascule entre multi-thread et mono-thread, temps réel, temps CPU ou mémoire, et on déplie une ligne pour voir chaque programme.">
+<style>
+/* VOICE work: a results sheet read by people who benchmark compilers
+   IDEA the ranked results grid of a timing sheet, like the one the user showed
+   PICTURE the grid itself, ranks as coloured chips, with a podium tally per language above
+   COLOUR white or near-black ground, ink, rank green / blue / orange / red
+   TYPE system sans (Inter if installed), tabular figures in the grid; no external resource, the page is one file
+   LAYOUT title and run facts on top, controls and podium tally, then the full-width grid */
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#10151c);--ink:light-dark(#111827,#e5e9ef);--mute:light-dark(#5b6472,#9aa4b2);--line:light-dark(#e3e6ea,#26303b);--soft:light-dark(#f4f6f8,#18202a);--r1:#0e8f68;--r2:#2563eb;--r3:#ea6a10;--rl:#dc2650}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Inter,system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;overflow-x:clip}
+.band{padding:clamp(24px,4vw,48px) max(4vw,16px);max-width:1240px;margin:0 auto}
+h1{font-size:clamp(28px,4vw,42px);line-height:1.08;letter-spacing:-.02em;margin:0 0 10px;text-wrap:balance;font-weight:700}
+.facts{color:var(--mute);margin:0;font-size:15px}
+.top{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:24px 40px;margin-top:28px;align-items:start}
+.ctl{display:grid;gap:14px}
+.seg{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.seg span{font-size:14px;color:var(--mute);width:7.5em}
+.seg button{font:inherit;font-size:15px;min-height:44px;padding:0 16px;border-radius:8px;border:1px solid var(--line);background:var(--bg);color:var(--ink);cursor:pointer}
+.seg button[aria-pressed=true]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+.seg button:focus-visible,tr.row:focus-visible{outline:2px solid var(--r2);outline-offset:2px}
+.legend{display:flex;flex-wrap:wrap;gap:8px;align-items:center;font-size:14px;color:var(--mute)}
+.chip{display:inline-block;color:#fff;font-weight:600;border-radius:5px;padding:3px 10px;font-variant-numeric:tabular-nums}
+.c1{background:var(--r1)}.c2{background:var(--r2)}.c3{background:var(--r3)}.cl{background:var(--rl)}
+.pod h2,.grid h2{font-size:17px;margin:0 0 10px}
+.pod .r{display:grid;grid-template-columns:4.5em minmax(0,1fr) 5.5em;gap:10px;align-items:center;font-size:14px;padding:3px 0}
+.pod .bar{display:flex;height:16px;border-radius:3px;overflow:hidden;background:var(--soft)}
+.pod .bar i{display:block;height:100%}
+.pod .n{color:var(--mute);font-variant-numeric:tabular-nums;white-space:nowrap}
+.grid{margin-top:32px}
+.scroll{overflow-x:auto;border:1px solid var(--line);border-radius:10px}
+table{border-collapse:collapse;width:100%;font-variant-numeric:tabular-nums}
+th{font-size:13px;font-weight:600;color:var(--mute);text-align:right;padding:12px 10px;border-bottom:1px solid var(--line);white-space:nowrap}
+th:first-child,td:first-child{text-align:left}
+td{padding:7px 10px;border-bottom:1px solid var(--line);text-align:right;white-space:nowrap}
+tr.row{cursor:pointer}
+tr.row:hover td{background:var(--soft)}
+td b{font-weight:600}
+td small{display:block;color:var(--mute);font-size:13px;font-weight:400}
+td .chip{min-width:4.2em;text-align:right}
+td .plain{display:inline-block;padding:3px 10px}
+.dash{color:var(--mute)}
+tr.det td{background:var(--soft);padding:12px 16px;white-space:normal}
+.det table{width:auto}
+.det td,.det th{border:0;padding:3px 14px 3px 0;background:none}
+.note{color:var(--mute);font-size:14px;margin:18px 0 0;max-width:80ch}
+@media(max-width:760px){.top{grid-template-columns:minmax(0,1fr)}.seg span{width:100%}}
+@media(max-width:600px){table{font-size:13px}th,td{padding:6px 5px}td .chip{min-width:0;padding:2px 6px}}
+</style>
+</head>
+<body>
+<header class="band">
+  <h1 id="title">Résultats des benchmarks</h1>
+  <p class="facts" id="facts"></p>
+  <div class="top">
+    <div class="ctl">
+      <div class="seg" id="tbl"><span>Tableau</span><button data-v="multi" aria-pressed="true">Multi-thread</button><button data-v="single" aria-pressed="false">Mono-thread</button></div>
+      <div class="seg" id="met"><span>Mesure</span><button data-v="wall" aria-pressed="true">Temps réel</button><button data-v="cpu" aria-pressed="false">Temps CPU</button><button data-v="mem" aria-pressed="false">Mémoire</button></div>
+      <div class="legend"><span class="chip c1">1er</span><span class="chip c2">2e</span><span class="chip c3">3e</span><span class="chip cl">dernier</span> classés dans chaque ligne</div>
+    </div>
+    <div class="pod"><h2 id="podh">Places sur le podium</h2><div id="pod"></div></div>
+  </div>
+</header>
+<main class="band" style="padding-top:0">
+  <section class="grid">
+    <h2 id="gridh"></h2>
+    <div class="scroll"><table id="t"></table></div>
+    <p class="note">Chaque cellule montre le meilleur programme du langage (survolez-la pour son nom, cliquez une ligne pour voir tous les programmes). Les valeurs sont comparées arrondies : des valeurs égales partagent le même rang. « &gt; 5 s » : tous les programmes du langage ont échoué ou dépassé la limite et ont été écartés. * : certaines exécutions mesurées de ce programme ont échoué, la médiane porte sur les réussies. « — » : aucun programme. Le tableau mono-thread ne contient que les versions réellement mono-thread, à une taille plus petite.</p>
+  </section>
+</main>
+<script type="application/json" id="data">/*DATA*/null</script>
+<script>
+{
+const D = JSON.parse(document.getElementById('data').textContent);
+const LANGS = D.langs;
+const METRIC = {wall: {h: 'Temps réel (secondes, médiane, plus bas = mieux)', fmt: v => v.toFixed(v < 10 ? 3 : 2), unit: 's'},
+                cpu: {h: 'Temps CPU (secondes, médiane, plus bas = mieux)', fmt: v => v.toFixed(v < 10 ? 3 : 2), unit: 's'},
+                mem: {h: 'Mémoire résidente maximale (Mio, médiane, plus bas = mieux)', fmt: v => v < 10 ? v.toFixed(1) : v.toFixed(0), unit: 'Mio'}};
+const esc = s => String(s).replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
+let state = {tbl: 'multi', met: 'wall', open: new Set()};
+try { Object.assign(state, JSON.parse(localStorage.getItem('bench-report') || '{}'), {open: new Set()}); } catch (e) {}
+
+// Best program per language in a row, and its rank: competition ranking on the shown values.
+function rank(row, met) {
+  const m = METRIC[met], cells = {};
+  for (const p of row.programs) {
+    const v = p[met];
+    if (!cells[p.lang] || v < cells[p.lang].v) cells[p.lang] = {v, p, shown: +m.fmt(v)};
+  }
+  for (const s of row.slow) if (!cells[s.lang]) cells[s.lang] = {slow: true, shown: Infinity, names: []};
+  for (const s of row.slow) if (cells[s.lang].slow) cells[s.lang].names.push(s.name);
+  const vals = Object.values(cells).map(c => c.shown);
+  const max = Math.max(...vals);
+  for (const c of Object.values(cells)) {
+    c.rank = 1 + vals.filter(v => v < c.shown).length;
+    c.cls = c.rank === 1 ? 'c1' : c.shown === max && vals.length > 1 ? 'cl' : c.rank === 2 ? 'c2' : c.rank === 3 ? 'c3' : '';
+  }
+  return cells;
+}
+
+function render() {
+  const rows = D.tables[state.tbl], m = METRIC[state.met];
+  const ranked = rows.map(r => rank(r, state.met));
+  const langs = LANGS.filter(([l]) => ranked.some(c => c[l]));
+  const tally = Object.fromEntries(langs.map(([l]) => [l, {c1: 0, c2: 0, c3: 0}]));
+  ranked.forEach(c => langs.forEach(([l]) => { const x = c[l]; if (x && x.rank <= 3 && !x.slow) tally[l]['c' + x.rank]++; }));
+  const wins = langs.map(([l, n]) => [n, tally[l].c1]).sort((a, b) => b[1] - a[1]);
+  const label = state.tbl === 'multi' ? 'multi-thread' : 'mono-thread';
+  document.getElementById('title').textContent = rows.length
+    ? `${wins[0][0]} arrive premier sur ${wins[0][1]} des ${rows.length} benchmarks ${label}` + (state.met === 'wall' ? '' : state.met === 'cpu' ? ' en temps CPU' : ' en mémoire')
+    : 'Aucun résultat ' + label;
+  document.getElementById('gridh').textContent = m.h;
+  document.getElementById('podh').textContent = `Places sur le podium, ${rows.length} benchmarks ${label}`;
+  const order = langs.slice().sort((a, b) => { const x = tally[a[0]], y = tally[b[0]]; return y.c1 - x.c1 || y.c2 - x.c2 || y.c3 - x.c3; });
+  document.getElementById('pod').innerHTML = order.map(([l, n]) => {
+    const t = tally[l], w = k => (100 * t[k] / Math.max(rows.length, 1)).toFixed(2) + '%';
+    return `<div class="r"><span>${esc(n)}</span><div class="bar"><i class="c1" style="width:${w('c1')}"></i><i class="c2" style="width:${w('c2')}"></i><i class="c3" style="width:${w('c3')}"></i></div><span class="n">${t.c1} · ${t.c2} · ${t.c3}</span></div>`;
+  }).join('');
+  const head = `<thead><tr><th>Benchmark</th>${langs.map(([, n]) => `<th>${esc(n)}</th>`).join('')}</tr></thead>`;
+  const body = rows.map((r, i) => {
+    const c = ranked[i];
+    const tds = langs.map(([l]) => {
+      const x = c[l];
+      if (!x) return '<td><span class="dash">—</span></td>';
+      if (x.slow) return `<td title="${esc(x.names.join(', '))} : écarté (échec ou plus de ${D.maxTime} s)"><span class="chip ${x.cls}">&gt; ${D.maxTime} s</span></td>`;
+      const p = x.p, tip = `${p.name} · ${p.wall.toFixed(3)} s réel · ${p.cpu.toFixed(3)} s CPU · ${p.mem.toFixed(1)} Mio` + (p.failed ? ` · ${p.failed}/${p.runs} exécutions en échec` : '');
+      return `<td title="${esc(tip)}"><span class="${x.cls ? 'chip ' + x.cls : 'plain'}">${m.fmt(x.v)}${p.failed ? ' *' : ''}</span></td>`;
+    }).join('');
+    const key = state.tbl + r.algo, open = state.open.has(key);
+    let det = '';
+    if (open) {
+      const ps = r.programs.slice().sort((a, b) => a[state.met] - b[state.met]);
+      det = `<tr class="det"><td colspan="${langs.length + 1}"><table><thead><tr><th>Programme</th><th>Temps réel</th><th>Temps CPU</th><th>Mémoire</th><th>Exécutions</th></tr></thead><tbody>${
+        ps.map(p => `<tr><td>${esc(p.name)}</td><td>${p.wall.toFixed(3)} s</td><td>${p.cpu.toFixed(3)} s</td><td>${p.mem.toFixed(1)} Mio</td><td>${p.runs - p.failed}/${p.runs}</td></tr>`).join('')
+      }${r.slow.map(s => `<tr><td>${esc(s.name)}</td><td colspan="4">écarté : échec ou plus de ${D.maxTime} s</td></tr>`).join('')}</tbody></table></td></tr>`;
+    }
+    return `<tr class="row" tabindex="0" data-k="${esc(key)}" aria-expanded="${open}"><td><b>${esc(r.algo)}</b><small>${esc(r.size)}</small></td>${tds}</tr>${det}`;
+  }).join('');
+  document.getElementById('t').innerHTML = head + '<tbody>' + body + '</tbody>';
+  for (const g of ['tbl', 'met']) for (const b of document.querySelectorAll(`#${g} button`)) b.setAttribute('aria-pressed', b.dataset.v === state[g]);
+  try { localStorage.setItem('bench-report', JSON.stringify({tbl: state.tbl, met: state.met})); } catch (e) {}
+}
+
+const runs = Math.max(...Object.values(D.tables).flat().flatMap(r => r.programs.map(p => p.runs)));
+const cpu = D.cpu ? `BENCH_CPU=${D.cpu} (threads épinglés sur ${D.cpu} cœurs physiques)` : 'tous les cœurs';
+document.getElementById('facts').textContent = `${D.model}, ${cpu}. Mesuré le ${D.date} avec hyperfine : médiane de ${runs} exécutions après un échauffement, sortie vers /dev/null.`;
+for (const g of ['tbl', 'met']) document.getElementById(g).addEventListener('click', e => {
+  const b = e.target.closest('button'); if (b) { state[g] = b.dataset.v; render(); }
+});
+const toggle = tr => { const k = tr.dataset.k; state.open.has(k) ? state.open.delete(k) : state.open.add(k); render(); document.querySelector(`tr.row[data-k="${CSS.escape(k)}"]`)?.focus(); };
+const t = document.getElementById('t');
+t.addEventListener('click', e => { const tr = e.target.closest('tr.row'); if (tr) toggle(tr); });
+t.addEventListener('keydown', e => { const tr = e.target.closest('tr.row'); if (tr && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); toggle(tr); } });
+if (!D.tables[state.tbl] || !METRIC[state.met]) state = {tbl: 'multi', met: 'wall', open: new Set()};
+render();
+}
+</script>
+</body>
+</html>

@@ -1,0 +1,536 @@
+import tenor.util.ArrayList;
+import tenor.util.Equalities;
+import tenor.util.HashMap;
+
+/**
+ * Minimal byte regular expressions written for this program (variant src-dfa, written before
+ * tenor.util.regex existed): literals, '.', classes [...] and [^...] with ranges, escapes (\n, \t, \\ and any
+ * escaped punctuation), groups (...), alternation | and the quantifiers *, + and ?. The pattern
+ * is compiled to a Thompson automaton (NFA) whose deterministic automaton (DFA) is built lazily,
+ * one transition at a time, as the text is scanned. Matches are leftmost-longest: at the first
+ * position where a match can start, the longest match is taken (for the patterns of regex-redux,
+ * the same matches as the leftmost-first engines of the other programs). An instance is not
+ * thread-safe (its DFA grows while it is used): one instance per thread.
+ */
+public final class Regex {
+    /** Byte set of the nodes and states that have none. */
+    static final boolean[] NO_BYTES = new boolean[0];
+
+    // ---------------------------------------------------------------- syntax tree
+    static final int32 LITERALS = 0;
+    static final int32 CONCAT = 1;
+    static final int32 ALTERNATE = 2;
+    static final int32 STAR = 3;
+    static final int32 PLUS = 4;
+    static final int32 OPTIONAL = 5;
+    static final int32 EMPTY = 6;
+
+    static final class Node {
+        final int32 kind;
+        final Node left;
+        final Node right;
+        /** Byte set of a LITERALS node: 256 bits. */
+        final boolean[] bytes;
+
+        Node(int32 kind, Node left, Node right, boolean[] bytes) {
+            this.kind = kind;
+            this.left = left;
+            this.right = right;
+            this.bytes = bytes;
+        }
+    }
+
+    // ---------------------------------------------------------------- NFA
+    static final int32 SET = 0;
+    static final int32 SPLIT = 1;
+    static final int32 EPSILON = 2;
+    static final int32 MATCH = 3;
+
+    private final String pattern;
+    private final uint8[] source;
+    private uint64 position;
+    private final ArrayList<NfaState> nfa = new ArrayList<NfaState>();
+    private int32 nfaStart;
+
+    static final class NfaState {
+        final int32 kind;
+        int32 next;
+        int32 other;
+        final boolean[] bytes;
+
+        NfaState(int32 kind, int32 next, int32 other, boolean[] bytes) {
+            this.kind = kind;
+            this.next = next;
+            this.other = other;
+            this.bytes = bytes;
+        }
+    }
+
+    // ---------------------------------------------------------------- lazy DFA
+    static final int32 DEAD = 0;
+    static final int32 UNKNOWN = -1;
+    /** Sets of NFA states (SET and MATCH states only, increasing) of the DFA states. */
+    private final ArrayList<int32[]> sets = new ArrayList<int32[]>();
+    private final HashMap<String, Integer> ids = new HashMap<String, Integer>(Equalities.forString());
+    private int32[] transitions = new int32[256 * 16];
+    private boolean[] accepting = new boolean[16];
+    private int32 dfaStart;
+    /** Bytes that can start a match (transition from the start state to a live state). */
+    private final boolean[] first = new boolean[256];
+    private boolean[] mark;
+    private int32[] stack;
+
+    private Regex(String pattern) {
+        this.pattern = pattern;
+        this.source = pattern.toUtf8();
+    }
+
+    public String pattern() {
+        return pattern;
+    }
+
+    public static Regex compile(String pattern) {
+        Regex r = new Regex(pattern);
+        Node tree = r.parseAlternation();
+        if (r.position != r.source.length) {
+            throw new IllegalArgumentException("unexpected ')' in " + pattern);
+        }
+        int32 match = r.add(MATCH, -1, -1, NO_BYTES);
+        r.nfaStart = r.build(tree, match);
+        r.mark = new boolean[r.nfa.size()];
+        r.stack = new int32[r.nfa.size()];
+        // DFA state 0 is the dead state (empty set).
+        r.state(new int32[0]);
+        int32[] start = r.closure(new int32[] [r.nfaStart]);
+        r.dfaStart = r.state(start);
+        for (uint64 b = 0; b < 256; b = b + 1) {
+            r.first[b] = r.step(r.dfaStart, (uint8) b) != DEAD;
+        }
+        return r;
+    }
+
+    // ---------------------------------------------------------------- parser
+
+    private boolean more() {
+        return position < source.length;
+    }
+
+    private uint8 peek() {
+        return source[position];
+    }
+
+    private Node parseAlternation() {
+        Node left = parseConcatenation();
+        while (more() and peek() == 124) {
+            position = position + 1;
+            left = new Node(ALTERNATE, left, parseConcatenation(), NO_BYTES);
+        }
+        return left;
+    }
+
+    private Node parseConcatenation() {
+        Node result = Node.None;
+        while (more() and peek() != 124 and peek() != 41) {
+            Node atom = parseRepetition();
+            result = result == None ? atom : new Node(CONCAT, result, atom, NO_BYTES);
+        }
+        return result == None ? new Node(EMPTY, Node.None, Node.None, NO_BYTES) : result;
+    }
+
+    private Node parseRepetition() {
+        Node atom = parseAtom();
+        while (more()) {
+            uint8 c = peek();
+            if (c == 42) {
+                atom = new Node(STAR, atom, Node.None, NO_BYTES);
+            } else if (c == 43) {
+                atom = new Node(PLUS, atom, Node.None, NO_BYTES);
+            } else if (c == 63) {
+                atom = new Node(OPTIONAL, atom, Node.None, NO_BYTES);
+            } else {
+                break;
+            }
+            position = position + 1;
+        }
+        return atom;
+    }
+
+    private Node parseAtom() {
+        uint8 c = peek();
+        position = position + 1;
+        if (c == 40) {
+            Node inner = parseAlternation();
+            if ((not more()) or peek() != 41) {
+                throw new IllegalArgumentException("missing ')' in " + pattern);
+            }
+            position = position + 1;
+            return inner;
+        }
+        boolean[] set = new boolean[256];
+        if (c == 46) {
+            for (uint64 b = 0; b < 256; b = b + 1) {
+                set[b] = b != 10;
+            }
+        } else if (c == 91) {
+            parseClass(set);
+        } else if (c == 92) {
+            set[escaped()] = true;
+        } else if (c == 42 or c == 43 or c == 63) {
+            throw new IllegalArgumentException("quantifier without operand in " + pattern);
+        } else {
+            set[c] = true;
+        }
+        return new Node(LITERALS, Node.None, Node.None, set);
+    }
+
+    /** Byte of the escape whose backslash was just read. */
+    private uint8 escaped() {
+        if (not more()) {
+            throw new IllegalArgumentException("trailing backslash in " + pattern);
+        }
+        uint8 e = peek();
+        position = position + 1;
+        if (e == 110) {
+            return 10;
+        }
+        if (e == 116) {
+            return 9;
+        }
+        if (e == 114) {
+            return 13;
+        }
+        if ((e >= 48 and e <= 57) or (e >= 65 and e <= 90) or (e >= 97 and e <= 122)) {
+            throw new IllegalArgumentException("unsupported escape in " + pattern);
+        }
+        return e;
+    }
+
+    /** Class after '[': members, ranges a-b, negation [^...]; the closing ']' is consumed. */
+    private void parseClass(boolean[] set) {
+        boolean negated = more() and peek() == 94;
+        if (negated) {
+            position = position + 1;
+        }
+        boolean firstMember = true;
+        while (true) {
+            if (not more()) {
+                throw new IllegalArgumentException("missing ']' in " + pattern);
+            }
+            uint8 c = peek();
+            position = position + 1;
+            if (c == 93 and (not firstMember)) {
+                break;
+            }
+            firstMember = false;
+            if (c == 92) {
+                c = escaped();
+            }
+            uint8 last = c;
+            if (more() and peek() == 45 and position + 1 < source.length and source[position + 1] != 93) {
+                position = position + 1;
+                last = peek();
+                position = position + 1;
+                if (last == 92) {
+                    last = escaped();
+                }
+            }
+            for (uint64 b = c; b <= last; b = b + 1) {
+                set[b] = true;
+            }
+        }
+        if (negated) {
+            for (uint64 b = 0; b < 256; b = b + 1) {
+                set[b] = not set[b];
+            }
+        }
+    }
+
+    // ---------------------------------------------------------------- Thompson construction
+
+    private int32 add(int32 kind, int32 next, int32 other, boolean[] bytes) {
+        nfa.add(new NfaState(kind, next, other, bytes));
+        return (int32) nfa.size() - 1;
+    }
+
+    /** NFA of node followed by the continuation state out; returns its entry state. */
+    private int32 build(Node node, int32 out) {
+        int32 k = node.kind;
+        if (k == LITERALS) {
+            return add(SET, out, -1, node.bytes);
+        }
+        if (k == CONCAT) {
+            return build(node.left, build(node.right, out));
+        }
+        if (k == ALTERNATE) {
+            int32 a = build(node.left, out);
+            int32 b = build(node.right, out);
+            return add(SPLIT, a, b, NO_BYTES);
+        }
+        if (k == STAR) {
+            int32 loop = add(SPLIT, -1, out, NO_BYTES);
+            nfa.get((uint64) loop).next = build(node.left, loop);
+            return loop;
+        }
+        if (k == PLUS) {
+            int32 loop = add(SPLIT, -1, out, NO_BYTES);
+            int32 body = build(node.left, loop);
+            nfa.get((uint64) loop).next = body;
+            return body;
+        }
+        if (k == OPTIONAL) {
+            return add(SPLIT, build(node.left, out), out, NO_BYTES);
+        }
+        return add(EPSILON, out, -1, NO_BYTES);
+    }
+
+    /** SET and MATCH states reachable from the given states by epsilon moves, increasing. */
+    private int32[] closure(int32[] from) {
+        uint64 top = 0;
+        ArrayList<Integer> found = new ArrayList<Integer>();
+        for (uint64 i = 0; i < from.length; i = i + 1) {
+            if (not mark[from[i]]) {
+                mark[from[i]] = true;
+                stack[top] = from[i];
+                top = top + 1;
+            }
+        }
+        while (top > 0) {
+            top = top - 1;
+            int32 s = stack[top];
+            NfaState n = nfa.get((uint64) s);
+            if (n.kind == SET or n.kind == MATCH) {
+                found.add(Integer.of(s));
+            }
+            if (n.kind == SPLIT or n.kind == EPSILON) {
+                if (not mark[n.next]) {
+                    mark[n.next] = true;
+                    stack[top] = n.next;
+                    top = top + 1;
+                }
+            }
+            if (n.kind == SPLIT and (not mark[n.other])) {
+                mark[n.other] = true;
+                stack[top] = n.other;
+                top = top + 1;
+            }
+        }
+        // Unmark and sort (insertion sort: small sets).
+        int32[] r = new int32[found.size()];
+        for (uint64 i = 0; i < r.length; i = i + 1) {
+            r[i] = found.get(i).value;
+        }
+        for (uint64 i = 0; i < mark.length; i = i + 1) {
+            mark[i] = false;
+        }
+        for (uint64 i = 1; i < r.length; i = i + 1) {
+            uint64 j = i;
+            while (j > 0 and r[j - 1] > r[j]) {
+                int32 t = r[j];
+                r[j] = r[j - 1];
+                r[j - 1] = t;
+                j = j - 1;
+            }
+        }
+        return r;
+    }
+
+    /** DFA state of a set of NFA states, created if needed. */
+    private int32 state(int32[] set) {
+        StringBuilder key = new StringBuilder();
+        for (uint64 i = 0; i < set.length; i = i + 1) {
+            key.append("" + set[i]).append(",");
+        }
+        String k = key.toString();
+        Integer known = ids.getOrDefault(k, Integer.None);
+        if (known != None) {
+            return known.value;
+        }
+        int32 id = (int32) sets.size();
+        sets.add(set);
+        ids.put(k, Integer.of(id));
+        if ((uint64) id * 256 + 256 > transitions.length) {
+            int32[] t = new int32[transitions.length * 2];
+            for (uint64 i = 0; i < transitions.length; i = i + 1) {
+                t[i] = transitions[i];
+            }
+            transitions = t;
+            boolean[] a = new boolean[accepting.length * 2];
+            for (uint64 i = 0; i < accepting.length; i = i + 1) {
+                a[i] = accepting[i];
+            }
+            accepting = a;
+        }
+        for (uint64 b = 0; b < 256; b = b + 1) {
+            transitions[(uint64) id * 256 + b] = UNKNOWN;
+        }
+        boolean accept = false;
+        for (uint64 i = 0; i < set.length; i = i + 1) {
+            if (nfa.get((uint64) set[i]).kind == MATCH) {
+                accept = true;
+            }
+        }
+        accepting[id] = accept;
+        return id;
+    }
+
+    /** Transition of DFA state s on byte b, computed on first use. */
+    private int32 step(int32 s, uint8 b) {
+        int32 t = transitions[(uint64) s * 256 + b];
+        if (t != UNKNOWN) {
+            return t;
+        }
+        int32[] set = sets.get((uint64) s);
+        ArrayList<Integer> targets = new ArrayList<Integer>();
+        for (uint64 i = 0; i < set.length; i = i + 1) {
+            NfaState n = nfa.get((uint64) set[i]);
+            if (n.kind == SET and n.bytes[b]) {
+                targets.add(Integer.of(n.next));
+            }
+        }
+        int32[] from = new int32[targets.size()];
+        for (uint64 i = 0; i < from.length; i = i + 1) {
+            from[i] = targets.get(i).value;
+        }
+        t = state(closure(from));
+        transitions[(uint64) s * 256 + b] = t;
+        return t;
+    }
+
+    // ---------------------------------------------------------------- search
+
+    /**
+     * End of the longest match starting at start in text[0, length), or -1. The transitions
+     * already computed are read directly; a missing one is computed by step.
+     */
+    private int64 longestAt(uint8[] text, uint64 length, uint64 start) {
+        int32 s = dfaStart;
+        int64 end = accepting[s] ? (int64) start : -1;
+        uint64 i = start;
+        while (i < length) {
+            uint8 b = text[i];
+            int32 t = transitions[(uint64) s * 256 + b];
+            if (t == UNKNOWN) {
+                t = step(s, b);
+            }
+            if (t == DEAD) {
+                break;
+            }
+            s = t;
+            i = i + 1;
+            if (accepting[s]) {
+                end = (int64) i;
+            }
+        }
+        return end;
+    }
+
+    /** First (leftmost-longest) match in text[from, length): found, start and end. */
+    public (boolean found, uint64 start, uint64 end) find(uint8[] text, uint64 length, uint64 from) {
+        boolean empty = accepting[dfaStart];
+        uint64 s = from;
+        while (s < length) {
+            if (empty or first[text[s]]) {
+                int64 e = longestAt(text, length, s);
+                if (e >= 0) {
+                    return true, s, (uint64) e;
+                }
+            }
+            s = s + 1;
+        }
+        if (empty and s == length) {
+            return true, length, length;
+        }
+        return false, 0, 0;
+    }
+
+    /** Number of non-overlapping matches in text[0, length). */
+    public uint64 count(uint8[] text, uint64 length) {
+        uint64 n = 0;
+        uint64 from = 0;
+        while (from <= length) {
+            (boolean found, uint64 start, uint64 end) = find(text, length, from);
+            if (not found) {
+                break;
+            }
+            n = n + 1;
+            from = end > start ? end : end + 1;
+        }
+        return n;
+    }
+
+    /** Replaces every match in text[0, length) by replacement; returns the new text and its length. */
+    public (uint8[] text, uint64 length) replaceAll(uint8[] text, uint64 length, uint8[] replacement) {
+        Bytes out = new Bytes(length + 16);
+        uint64 copied = 0;
+        uint64 from = 0;
+        while (from <= length) {
+            (boolean found, uint64 start, uint64 end) = find(text, length, from);
+            if (not found) {
+                break;
+            }
+            out.append(text, copied, start);
+            out.append(replacement, 0, replacement.length);
+            copied = end;
+            if (end > start) {
+                from = end;
+            } else {
+                // Empty match: the byte after it is kept as it is.
+                if (end < length) {
+                    out.append(text, end, end + 1);
+                }
+                copied = end + 1;
+                from = end + 1;
+            }
+        }
+        if (copied < length) {
+            out.append(text, copied, length);
+        }
+        return out.data, out.length;
+    }
+}
+
+/** Growing byte array. */
+final class Bytes {
+    uint8[] data;
+    uint64 length;
+
+    Bytes(uint64 capacity) {
+        data = new uint8[capacity < 16 ? 16 : capacity];
+    }
+
+    /** Appends source[from, to). */
+    void append(uint8[] source, uint64 from, uint64 to) {
+        uint64 n = to - from;
+        if (length + n > data.length) {
+            uint64 c = data.length * 2;
+            if (c < length + n) {
+                c = length + n;
+            }
+            uint8[] bigger = new uint8[c];
+            for (uint64 i = 0; i < length; i = i + 1) {
+                bigger[i] = data[i];
+            }
+            data = bigger;
+        }
+        uint8[] d = data;
+        uint64 k = length;
+        for (uint64 i = from; i < to; i = i + 1) {
+            d[k] = source[i];
+            k = k + 1;
+        }
+        length = k;
+    }
+}
+
+/** Boxed int32 for the collections. */
+final class Integer {
+    final int32 value;
+
+    private Integer(int32 value) {
+        this.value = value;
+    }
+
+    static Integer of(int32 value) {
+        return new Integer(value);
+    }
+}

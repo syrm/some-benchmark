@@ -1,0 +1,28 @@
+import tenor.interop.Span;
+
+public final class NativeSum {
+    private static native uint32 checksum(Span data);
+    private static native void fill(Span data);
+    private static native int64 product(int32 a, int64 b, fp64 c);
+
+    public static uint32 compute(Span data) {
+        if (data == None) {
+            throw new IllegalArgumentException("Missing buffer");
+        }
+        unsafe {
+            return checksum(data);
+        }
+    }
+
+    public static void numberBytes(Span data) {
+        unsafe {
+            fill(data);
+        }
+    }
+
+    public static int64 multiply(int32 a, int64 b, fp64 c) {
+        unsafe {
+            return product(a, b, c);
+        }
+    }
+}

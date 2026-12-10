@@ -1,0 +1,215 @@
+import tenor.math.Numbers;
+import tenor.json.JSONDocument;
+
+/**
+ * JSON parsing (tenor.json), not a Benchmarks Game program: builds the document of n records
+ * described in JsonDocument, writes it once in compact form, then parses the UTF-8 text 10 times
+ * into a tree and walks each tree (counts, string bytes, integer sum, sum of 4 × each fraction).
+ * Prints the size of the text and the totals of the last walk.
+ */
+public final class JsonParse {
+    private uint64 objects;
+    private uint64 arrays;
+    private uint64 strings;
+    private uint64 stringBytes;
+    private uint64 trues;
+    private int64 integers;
+    private int64 quarters;
+
+    public static void main(String[] args) {
+        uint64 n = args.length > 0 ? Numbers.parseUint64(args[0]) : 1000;
+        uint8[] text = JsonDocument.build(n).toUtf8();
+        uint64[] stack = new uint64[64];
+        JsonParse last = new JsonParse();
+        for (int32 round = 0; round < 10; round = round + 1) {
+            JSONDocument doc = JSONDocument.parse(text);
+            JsonParse walk = new JsonParse();
+            stack = walk.visit(doc, doc.root(), stack);
+            last = walk;
+        }
+        System.out.println("bytes=" + text.length + " objects=" + last.objects + " arrays=" + last.arrays + " strings=" + last.strings
+            + " stringBytes=" + last.stringBytes + " trues=" + last.trues + " integers=" + last.integers + " quarters=" + last.quarters);
+    }
+
+    private static uint64[] growStack(uint64[] stack) {
+        uint64[] next = new uint64[stack.length * 2];
+        for (uint64 i = 0; i < stack.length; i = i + 1) {
+            next[i] = stack[i];
+        }
+        return next;
+    }
+
+    private uint64[] visit(JSONDocument doc, uint64 root, uint64[] stack) {
+        uint64 objCount = 0;
+        uint64 arrCount = 0;
+        uint64 strCount = 0;
+        uint64 strBytes = 0;
+        uint64 trueCount = 0;
+        int64 intSum = 0;
+        int64 quarterSum = 0;
+
+        uint8 rk = doc.nodeKind(root);
+        if (rk != JSONDocument.KIND_OBJECT and rk != JSONDocument.KIND_ARRAY) {
+            if (rk == JSONDocument.KIND_STRING) {
+                strCount = 1;
+                strBytes = doc.stringByteLength(root);
+            } else if (rk == JSONDocument.KIND_INT64) {
+                intSum = doc.int64Value(root);
+            } else if (rk == JSONDocument.KIND_FP64) {
+                quarterSum = (int64) (doc.fp64Value(root) * 4.0);
+            } else if (rk == JSONDocument.KIND_TRUE) {
+                trueCount = 1;
+            }
+            this.strings = strCount;
+            this.stringBytes = strBytes;
+            this.integers = intSum;
+            this.quarters = quarterSum;
+            this.trues = trueCount;
+            return stack;
+        }
+
+        uint64 sp = 0;
+        uint64 cur = doc.firstChild(root);
+        boolean inObject = rk == JSONDocument.KIND_OBJECT;
+        if (inObject) {
+            objCount = 1;
+        } else {
+            arrCount = 1;
+        }
+
+        while (true) {
+            if (inObject) {
+                while (cur != 0) {
+                    strBytes = strBytes + doc.stringByteLength(cur);
+                    uint64 v = doc.nextSibling(cur);
+                    uint64 nextKey = doc.nextSibling(v);
+                    uint8 vk = doc.nodeKind(v);
+                    if (vk == JSONDocument.KIND_INT64) {
+                        intSum = intSum + doc.int64Value(v);
+                        cur = nextKey;
+                    } else if (vk == JSONDocument.KIND_STRING) {
+                        strCount = strCount + 1;
+                        strBytes = strBytes + doc.stringByteLength(v);
+                        cur = nextKey;
+                    } else if (vk == JSONDocument.KIND_FP64) {
+                        quarterSum = quarterSum + (int64) (doc.fp64Value(v) * 4.0);
+                        cur = nextKey;
+                    } else if (vk == JSONDocument.KIND_OBJECT) {
+                        objCount = objCount + 1;
+                        uint64 fc = doc.firstChild(v);
+                        if (fc != 0) {
+                            if (nextKey != 0) {
+                                if (sp == stack.length) {
+                                    stack = growStack(stack);
+                                }
+                                stack[sp] = (nextKey << 1) | 1;
+                                sp = sp + 1;
+                            }
+                            cur = fc;
+                        } else {
+                            cur = nextKey;
+                        }
+                    } else if (vk == JSONDocument.KIND_ARRAY) {
+                        arrCount = arrCount + 1;
+                        uint64 fc = doc.firstChild(v);
+                        if (fc != 0) {
+                            if (nextKey != 0) {
+                                if (sp == stack.length) {
+                                    stack = growStack(stack);
+                                }
+                                stack[sp] = (nextKey << 1) | 1;
+                                sp = sp + 1;
+                            }
+                            cur = fc;
+                            inObject = false;
+                            break;
+                        } else {
+                            cur = nextKey;
+                        }
+                    } else if (vk == JSONDocument.KIND_TRUE) {
+                        trueCount = trueCount + 1;
+                        cur = nextKey;
+                    } else {
+                        cur = nextKey;
+                    }
+                }
+                if (not inObject) {
+                    continue;
+                }
+            } else {
+                while (cur != 0) {
+                    uint64 nextElem = doc.nextSibling(cur);
+                    uint8 vk = doc.nodeKind(cur);
+                    if (vk == JSONDocument.KIND_FP64) {
+                        quarterSum = quarterSum + (int64) (doc.fp64Value(cur) * 4.0);
+                        cur = nextElem;
+                    } else if (vk == JSONDocument.KIND_STRING) {
+                        strCount = strCount + 1;
+                        strBytes = strBytes + doc.stringByteLength(cur);
+                        cur = nextElem;
+                    } else if (vk == JSONDocument.KIND_OBJECT) {
+                        objCount = objCount + 1;
+                        uint64 fc = doc.firstChild(cur);
+                        if (fc != 0) {
+                            if (nextElem != 0) {
+                                if (sp == stack.length) {
+                                    stack = growStack(stack);
+                                }
+                                stack[sp] = nextElem << 1;
+                                sp = sp + 1;
+                            }
+                            cur = fc;
+                            inObject = true;
+                            break;
+                        } else {
+                            cur = nextElem;
+                        }
+                    } else if (vk == JSONDocument.KIND_INT64) {
+                        intSum = intSum + doc.int64Value(cur);
+                        cur = nextElem;
+                    } else if (vk == JSONDocument.KIND_ARRAY) {
+                        arrCount = arrCount + 1;
+                        uint64 fc = doc.firstChild(cur);
+                        if (fc != 0) {
+                            if (nextElem != 0) {
+                                if (sp == stack.length) {
+                                    stack = growStack(stack);
+                                }
+                                stack[sp] = nextElem << 1;
+                                sp = sp + 1;
+                            }
+                            cur = fc;
+                        } else {
+                            cur = nextElem;
+                        }
+                    } else if (vk == JSONDocument.KIND_TRUE) {
+                        trueCount = trueCount + 1;
+                        cur = nextElem;
+                    } else {
+                        cur = nextElem;
+                    }
+                }
+                if (inObject) {
+                    continue;
+                }
+            }
+
+            if (sp == 0) {
+                break;
+            }
+            sp = sp - 1;
+            uint64 frame = stack[sp];
+            cur = frame >> 1;
+            inObject = (frame & 1) != 0;
+        }
+
+        this.objects = objCount;
+        this.arrays = arrCount;
+        this.strings = strCount;
+        this.stringBytes = strBytes;
+        this.trues = trueCount;
+        this.integers = intSum;
+        this.quarters = quarterSum;
+        return stack;
+    }
+}

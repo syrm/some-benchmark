@@ -1,0 +1,39 @@
+import tenor.interop.NativeAddress;
+import tenor.interop.NativeBuffer;
+import tenor.interop.NativeMemory;
+import tenor.interop.Span;
+
+public class Application {
+    public static void main(String[] args) {
+        uint8[] data = [ 1, 2, 255 ];
+        try (NativeBuffer buffer = NativeBuffer.copyOf(data, 1)) {
+            Span view = buffer.span();
+            uint32 result = NativeSum.compute(view);
+            System.out.println(result);
+        }
+        NativeBuffer b = NativeBuffer.allocateZeroed(16, 8);
+        Span s = b.span();
+        NativeSum.numberBytes(s.slice(4, 8));
+        System.out.println(s.getUInt8(0) + " " + s.getUInt8(5) + " " + s.getUInt8(11) + " " + s.getUInt8(12) + " " + NativeSum.compute(s.asReadOnly()));
+        s.setUInt32BE(0, 0x01020304);
+        System.out.println(s.getUInt8(0) + " " + s.getUInt8(3) + " " + s.getUInt32LE(0) + " " + s.getUInt32BE(0));
+        s.setFp64LE(8, 1.5);
+        System.out.println(s.getFp64LE(8) + " " + s.getUInt8(15));
+        try { s.getUInt8(16); } catch (IndexOutOfBoundsException e) { System.out.println("bounds"); }
+        try { s.asReadOnly().setUInt8(0, 1); } catch (UnsupportedOperationException e) { System.out.println("read-only"); }
+        try { NativeSum.numberBytes(s.asReadOnly()); } catch (UnsupportedOperationException e) { System.out.println("borrow refused"); }
+        unsafe {
+            NativeAddress a = s.address();
+            NativeMemory.writeUInt8(NativeMemory.add(a, 2), 77);
+            System.out.println(NativeMemory.readUInt8(NativeMemory.add(a, 2)) + " " + a.isNull() + " " + NativeAddress.NULL.isNull() + " " + s.slice(3, 0).address().isNull());
+        }
+        System.out.println(NativeSum.multiply(3, 1000000000000, 0.5));
+        b.close();
+        b.close();
+        System.out.println(b.isOpen());
+        try { s.getUInt8(0); } catch (IllegalStateException e) { System.out.println("closed"); }
+        NativeBuffer empty = NativeBuffer.allocateZeroed(0, 1);
+        System.out.println(empty.size() + " " + NativeSum.compute(empty.span()));
+        try { NativeBuffer.allocateZeroed(4, 3); } catch (IllegalArgumentException e) { System.out.println("alignment"); }
+    }
+}

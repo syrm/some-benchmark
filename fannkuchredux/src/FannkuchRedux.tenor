@@ -1,0 +1,410 @@
+import tenor.math.Numbers;
+import tenor.util.concurrent.AtomicInt64;
+
+/**
+ * Benchmarks Game fannkuch-redux, multithreaded: the n! permutations are cut into blocks of
+ * consecutive indices (Oleg Mazurov's scheme, as in the C #5 and Rust #4 programs); worker
+ * threads take the blocks from an atomic counter, each one starting from the permutation of the
+ * first index of its block, and the partial maxima and checksums are combined at the end.
+ *
+ * A permutation is a vector<16, uint8> (lanes n to 15 unused, left in place). Following the
+ * Kurdyukov/Simion scheme (C clang #6 / Nim #1), the inner flip loop computes its flip mask in
+ * registers without memory loads, permutation advancement is branchless using precomputed
+ * composed rotations, and the outer permutation loop is unrolled by two to eliminate the sign
+ * branch between even and odd permutations. Without SSSE3 (the portable x86-64 target) the shuffle is done lane by lane and this version is slower than the
+ * scalar one of src-scalar/: build it with --target-cpu (x86-64-v2 or later; the Benchmarks Game
+ * measurements use ivybridge, like the C and Rust programs of the site).
+ */
+public class FannkuchRedux {
+    /** Number of blocks when n! is large enough: a few blocks per hardware thread. */
+    static final int64 BLOCKS = 720;
+
+    /**
+     * masksShift[k]: composed left rotations of prefixes 1..k (masksShift[0] is identity).
+     * deltaCount[k]: increment added to countVec (= count - ramp, mod 256) when lane k is the
+     * lowest negative lane: resets lanes 1..k-1 from 0 to -j, increments lane k by 1, keeps > k.
+     * masksShift6[k] / deltaCount6[k]: same for advancing by a full 3! = 6 permutation cycle
+     * from p0 = [a, b, c, ...] (via p5 = p0.shuffle(swap12)) when count[1] and count[2] are 0.
+     */
+    static final class Shuffles {
+        final vector<16, uint8>[] masksShift = new vector<16, uint8>[16];
+        final vector<16, uint8>[] deltaCount = new vector<16, uint8>[16];
+        final vector<16, uint8>[] masksShift6 = new vector<16, uint8>[16];
+        final vector<16, uint8>[] deltaCount6 = new vector<16, uint8>[16];
+
+        Shuffles() {
+            vector<16, uint8> ramp = vector<16, uint8>.zero();
+            for (uint64 j = 0; j < 16; j = j + 1) {
+                ramp = ramp.withLane(j, (uint8) j);
+            }
+            vector<16, uint8> swap12 = ramp.shuffle([0, 2, 1, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]);
+            vector<16, uint8> composed = ramp;
+            masksShift[0] = composed;
+            deltaCount[0] = vector<16, uint8>.zero();
+            masksShift6[0] = ramp;
+            deltaCount6[0] = vector<16, uint8>.zero();
+            for (uint64 k = 1; k < 16; k = k + 1) {
+                vector<16, uint8> r = ramp;
+                for (uint64 j = 0; j < k; j = j + 1) {
+                    r = r.withLane(j, (uint8) (j + 1));
+                }
+                r = r.withLane(k, 0);
+                composed = composed.shuffle(r);
+                masksShift[k] = composed;
+                masksShift6[k] = swap12.shuffle(composed);
+
+                vector<16, uint8> d = vector<16, uint8>.zero();
+                for (uint64 j = 1; j < k; j = j + 1) {
+                    d = d.withLane(j, (uint8) (256 - j));
+                }
+                d = d.withLane(k, 1);
+                deltaCount[k] = d;
+
+                vector<16, uint8> d6 = vector<16, uint8>.zero();
+                if (k >= 3) {
+                    for (uint64 j = 3; j < k; j = j + 1) {
+                        d6 = d6.withLane(j, (uint8) (256 - j));
+                    }
+                    d6 = d6.withLane(k, 1);
+                }
+                deltaCount6[k] = d6;
+            }
+        }
+    }
+
+    static final class Worker implements Runnable {
+        final int32 n;
+        final int64[] factorials;
+        final int64 blockSize;
+        final int64 blockCount;
+        final AtomicInt64 next;
+        final Shuffles shuffles;
+        int64 checksum;
+        int32 maxFlips;
+
+        Worker(int32 n, int64[] factorials, int64 blockSize, int64 blockCount, AtomicInt64 next, Shuffles shuffles) {
+            this.n = n;
+            this.factorials = factorials;
+            this.blockSize = blockSize;
+            this.blockCount = blockCount;
+            this.next = next;
+            this.shuffles = shuffles;
+        }
+
+        public void run() {
+            vector<16, uint8>[] masksShift = shuffles.masksShift;
+            vector<16, uint8>[] deltaCount = shuffles.deltaCount;
+            vector<16, uint8>[] masksShift6 = shuffles.masksShift6;
+            vector<16, uint8>[] deltaCount6 = shuffles.deltaCount6;
+            if (masksShift.length < 16 or deltaCount.length < 16
+                    or masksShift6.length < 16 or deltaCount6.length < 16) {
+                return;
+            }
+            vector<16, uint8> fifteen = vector<16, uint8>.splat(15);
+            vector<16, uint8> msb = vector<16, uint8>.splat(128);
+            vector<16, uint8> ramp = vector<16, uint8>.zero();
+            for (uint64 j = 0; j < 16; j = j + 1) {
+                ramp = ramp.withLane(j, (uint8) j) & fifteen;
+            }
+            int32[] start = new int32[16];
+            int32[] temp = new int32[16];
+            uint8[] lanes = new uint8[16];
+            uint8[] countBytes = new uint8[16];
+            int64 sum = 0;
+            int32 max = 0;
+            while (true) {
+                int64 block = next.getAndAdd(1);
+                if (block >= blockCount) {
+                    break;
+                }
+                int64 first = block * blockSize;
+                // Permutation of index first: count[i] = (first % (i+1)!) / i!, rotations from n-1 down.
+                for (uint64 i = 0; i < 16; i = i + 1) {
+                    start[i] = (int32) i;
+                    countBytes[i] = 0;
+                }
+                int64 index = first;
+                for (int32 i = n - 1; i > 0; i = i - 1) {
+                    int64 f = factorials[i];
+                    int32 d = (int32) (index / f);
+                    index = index % f;
+                    countBytes[i] = (uint8) ((d - i) & 255);
+                    for (int32 j = 0; j <= i; j = j + 1) {
+                        temp[j] = start[j];
+                    }
+                    for (int32 j = 0; j <= i; j = j + 1) {
+                        start[j] = j + d <= i ? temp[j + d] : temp[j + d - i - 1];
+                    }
+                }
+                for (uint64 i = 0; i < 16; i = i + 1) {
+                    lanes[i] = (uint8) start[i];
+                }
+                vector<16, uint8> current = vector<16, uint8>.load(lanes, 0) & fifteen;
+                int64 left = blockSize;
+                if (n >= 3 and (blockSize % 6) == 0) {
+                    countBytes[1] = 0;
+                    countBytes[2] = 0;
+                    vector<16, uint8> countVec = vector<16, uint8>.load(countBytes, 0);
+                    while (left >= 6) {
+                        vector<16, uint8> p0 = current;
+                        // Pair A: p0 = [a, b, c, ...] (+) and p5 = [a, c, b, ...] (-)
+                        if (p0.lane(0) != 0) {
+                            vector<16, uint8> headA = p0.broadcastLane(0);
+                            vector<16, uint8> perm = p0;
+                            vector<16, uint8> h = headA;
+                            int32 flips = 0;
+                            while (true) {
+                                vector<16, uint8> nextHead = perm.shuffle(h);
+                                flips = flips + 1;
+                                if (nextHead.lane(0) == 0) {
+                                    break;
+                                }
+                                vector<16, uint8> v0 = h - ramp;
+                                perm = perm.shuffle(v0.lessThan(msb).select(v0, ramp));
+                                h = nextHead;
+                            }
+                            sum = sum + flips;
+                            if (flips > max) {
+                                max = flips;
+                            }
+                            perm = p0.shuffle([0, 2, 1, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]);
+                            h = headA;
+                            flips = 0;
+                            while (true) {
+                                vector<16, uint8> nextHead = perm.shuffle(h);
+                                flips = flips + 1;
+                                if (nextHead.lane(0) == 0) {
+                                    break;
+                                }
+                                vector<16, uint8> v0 = h - ramp;
+                                perm = perm.shuffle(v0.lessThan(msb).select(v0, ramp));
+                                h = nextHead;
+                            }
+                            sum = sum - flips;
+                            if (flips > max) {
+                                max = flips;
+                            }
+                        }
+                        // Pair B: p1 = [b, a, c, ...] (-) and p2 = [b, c, a, ...] (+)
+                        if (p0.lane(1) != 0) {
+                            vector<16, uint8> headB = p0.broadcastLane(1);
+                            vector<16, uint8> perm = p0.shuffle([1, 0, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]);
+                            vector<16, uint8> h = headB;
+                            int32 flips = 0;
+                            while (true) {
+                                vector<16, uint8> nextHead = perm.shuffle(h);
+                                flips = flips + 1;
+                                if (nextHead.lane(0) == 0) {
+                                    break;
+                                }
+                                vector<16, uint8> v0 = h - ramp;
+                                perm = perm.shuffle(v0.lessThan(msb).select(v0, ramp));
+                                h = nextHead;
+                            }
+                            sum = sum - flips;
+                            if (flips > max) {
+                                max = flips;
+                            }
+                            perm = p0.shuffle([1, 2, 0, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]);
+                            h = headB;
+                            flips = 0;
+                            while (true) {
+                                vector<16, uint8> nextHead = perm.shuffle(h);
+                                flips = flips + 1;
+                                if (nextHead.lane(0) == 0) {
+                                    break;
+                                }
+                                vector<16, uint8> v0 = h - ramp;
+                                perm = perm.shuffle(v0.lessThan(msb).select(v0, ramp));
+                                h = nextHead;
+                            }
+                            sum = sum + flips;
+                            if (flips > max) {
+                                max = flips;
+                            }
+                        }
+                        // Pair C: p3 = [c, b, a, ...] (-) and p4 = [c, a, b, ...] (+)
+                        if (p0.lane(2) != 0) {
+                            vector<16, uint8> headC = p0.broadcastLane(2);
+                            vector<16, uint8> perm = p0.shuffle([2, 1, 0, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]);
+                            vector<16, uint8> h = headC;
+                            int32 flips = 0;
+                            while (true) {
+                                vector<16, uint8> nextHead = perm.shuffle(h);
+                                flips = flips + 1;
+                                if (nextHead.lane(0) == 0) {
+                                    break;
+                                }
+                                vector<16, uint8> v0 = h - ramp;
+                                perm = perm.shuffle(v0.lessThan(msb).select(v0, ramp));
+                                h = nextHead;
+                            }
+                            sum = sum - flips;
+                            if (flips > max) {
+                                max = flips;
+                            }
+                            perm = p0.shuffle([2, 0, 1, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]);
+                            h = headC;
+                            flips = 0;
+                            while (true) {
+                                vector<16, uint8> nextHead = perm.shuffle(h);
+                                flips = flips + 1;
+                                if (nextHead.lane(0) == 0) {
+                                    break;
+                                }
+                                vector<16, uint8> v0 = h - ramp;
+                                perm = perm.shuffle(v0.lessThan(msb).select(v0, ramp));
+                                h = nextHead;
+                            }
+                            sum = sum + flips;
+                            if (flips > max) {
+                                max = flips;
+                            }
+                        }
+                        uint32 bits = (uint32) countVec.greaterOrEqual(msb).toBits();
+                        int32 idx = Math.numberOfTrailingZeros(bits) & 15;
+                        countVec = countVec + deltaCount6[idx];
+                        current = p0.shuffle(masksShift6[idx] & fifteen);
+                        left = left - 6;
+                    }
+                } else {
+                    vector<16, uint8> countVec = vector<16, uint8>.load(countBytes, 0);
+                    while (left >= 2) {
+                        vector<16, uint8> perm = current;
+                        uint32 bits = (uint32) countVec.greaterOrEqual(msb).toBits();
+                        int32 idx = Math.numberOfTrailingZeros(bits) & 15;
+                        countVec = countVec + deltaCount[idx];
+                        current = current.shuffle(masksShift[idx] & fifteen);
+                        if (perm.lane(0) != 0) {
+                            vector<16, uint8> h = perm.broadcastLane(0);
+                            int32 flips = 0;
+                            while (true) {
+                                vector<16, uint8> nextHead = perm.shuffle(h);
+                                flips = flips + 1;
+                                if (nextHead.lane(0) == 0) {
+                                    break;
+                                }
+                                vector<16, uint8> v0 = h - ramp;
+                                perm = perm.shuffle(v0.lessThan(msb).select(v0, ramp));
+                                h = nextHead;
+                            }
+                            sum = sum + flips;
+                            if (flips > max) {
+                                max = flips;
+                            }
+                        }
+
+                        perm = current;
+                        bits = (uint32) countVec.greaterOrEqual(msb).toBits();
+                        idx = Math.numberOfTrailingZeros(bits) & 15;
+                        countVec = countVec + deltaCount[idx];
+                        current = current.shuffle(masksShift[idx] & fifteen);
+                        if (perm.lane(0) != 0) {
+                            vector<16, uint8> h = perm.broadcastLane(0);
+                            int32 flips = 0;
+                            while (true) {
+                                vector<16, uint8> nextHead = perm.shuffle(h);
+                                flips = flips + 1;
+                                if (nextHead.lane(0) == 0) {
+                                    break;
+                                }
+                                vector<16, uint8> v0 = h - ramp;
+                                perm = perm.shuffle(v0.lessThan(msb).select(v0, ramp));
+                                h = nextHead;
+                            }
+                            sum = sum - flips;
+                            if (flips > max) {
+                                max = flips;
+                            }
+                        }
+
+                        left = left - 2;
+                    }
+                    if (left == 1) {
+                        vector<16, uint8> perm = current;
+                        if (perm.lane(0) != 0) {
+                            vector<16, uint8> h = perm.broadcastLane(0);
+                            int32 flips = 0;
+                            while (true) {
+                                vector<16, uint8> nextHead = perm.shuffle(h);
+                                flips = flips + 1;
+                                if (nextHead.lane(0) == 0) {
+                                    break;
+                                }
+                                vector<16, uint8> v0 = h - ramp;
+                                perm = perm.shuffle(v0.lessThan(msb).select(v0, ramp));
+                                h = nextHead;
+                            }
+                            sum = sum + flips;
+                            if (flips > max) {
+                                max = flips;
+                            }
+                        }
+                    }
+                }
+            }
+            checksum = sum;
+            maxFlips = max;
+        }
+    }
+
+    /** BENCH_CPU when it holds a positive number, else the logical processors available to the process
+     * (its affinity mask included). */
+    static uint64 processors() {
+        String value = System.getenv("BENCH_CPU");
+        if (value != None and (not value.isEmpty())) {
+            try {
+                int64 n = Numbers.parseInt64(value);
+                if (n > 0) {
+                    return (uint64) n;
+                }
+            } catch (NumberFormatException e) {
+            }
+        }
+        return (uint64) Runtime.getRuntime().availableProcessors();
+    }
+
+    public static void main(String[] args) throws InterruptedException {
+        int32 n = args.length > 0 ? Numbers.parseInt32(args[0]) : 12;
+        if (n < 1 or n > 16) {
+            System.out.println("n must be in 1..16");
+            return;
+        }
+        int64[] factorials = new int64[(uint64) n + 1];
+        factorials[0] = 1;
+        for (int32 i = 1; i <= n; i = i + 1) {
+            factorials[i] = factorials[i - 1] * i;
+        }
+        int64 total = factorials[n];
+        int64 blockCount = total >= BLOCKS * 64 and total % (BLOCKS * 2) == 0 ? BLOCKS : 1;
+        int64 blockSize = total / blockCount;
+        uint64 threads = processors();
+        if ((int64) threads > blockCount) {
+            threads = (uint64) blockCount;
+        }
+        Shuffles shuffles = new Shuffles();
+        AtomicInt64 next = new AtomicInt64(0);
+        Worker[] workers = new Worker[threads];
+        Thread[] running = new Thread[threads - 1];
+        for (uint64 t = 0; t < threads; t = t + 1) {
+            workers[t] = new Worker(n, factorials, blockSize, blockCount, next, shuffles);
+        }
+        for (uint64 t = 1; t < threads; t = t + 1) {
+            running[t - 1] = new Thread(workers[t]);
+            running[t - 1].start();
+        }
+        workers[0].run();
+        for (uint64 t = 1; t < threads; t = t + 1) {
+            running[t - 1].join();
+        }
+        int64 checksum = 0;
+        int32 maxFlips = 0;
+        for (uint64 t = 0; t < threads; t = t + 1) {
+            checksum = checksum + workers[t].checksum;
+            if (workers[t].maxFlips > maxFlips) {
+                maxFlips = workers[t].maxFlips;
+            }
+        }
+        System.out.print(checksum + "\nPfannkuchen(" + n + ") = " + maxFlips + "\n");
+    }
+}

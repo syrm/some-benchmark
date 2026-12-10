@@ -1,0 +1,57 @@
+import tenor.io.file.Path;
+import tenor.build.*;
+
+public class Build {
+    public static void main(String[] args) throws BuildException {
+        BuildProject project = new BuildProject(Path.of(args[0]));
+        project.sourceRoots([ Path.of("src") ]);
+        project.sources([ Path.of("src/demo/Application.tenor"), Path.of("src/demo/NativeSum.tenor"), Path.of("src/demo/Description.tenor") ]);
+        project.nativeLibraries([ NativeLibrary.local("checksum", Path.of("native/checksum.c"), args[3]) ]);
+        project.target(TargetSpec.named(args[1]));
+
+        ProgramModel model = project.analyze();
+        TypeModel application = model.requireType("demo.Application");
+        TypeModel integer = model.requireType("int32");
+        TypeModel mainArguments = model.requireType("tenor.lang.String[]");
+        TypeModel span = model.requireType("tenor.interop.Span");
+        TypeModel[] noTypes = [ ];
+        MethodModel entry = application.requireDeclaredMethod("main", noTypes, [ mainArguments ]);
+        MethodModel addition = application.requireDeclaredMethod("add", noTypes, [ integer, integer ]);
+        MethodModel division = application.requireDeclaredMethod("divide", noTypes, [ integer, integer ]);
+        MethodModel declaration = model.requireType("demo.NativeSum").requireDeclaredMethod("checksum", noTypes, [ span ]);
+        NativeSymbolModel symbol = model.requireNativeSymbol("checksum", "tenor_checksum");
+        System.out.println("types: " + model.getTypes().length + ", " + application.getName() + ", sites: " + entry.getAllocationSites().length);
+
+        AnnotationSchemaModel description = model.requireAnnotationSchema("demo.Description");
+        AnnotationSiteModel additionSite = addition.getAnnotationSite();
+        System.out.println(description.getRetention() + " " + additionSite.getAnnotations(description)[0].getValue("value").getString());
+
+        PlanBuilder plan = model.plan();
+        plan.entryPoint(entry);
+        plan.output(Path.of(args[2]));
+        plan.nativeSignature(symbol, new CFunctionSignature(CScalar.UINT32, [ CParameter.borrowedBytes(CAccess.READ_ONLY, CScalar.UINT64) ], CCallbacks.NONE,
+                "checksum-v1", "identified C source: synchronous read, no retention"));
+        plan.bindNative(declaration, symbol);
+        plan.reflection().describeType(application);
+        plan.reflection().allowInvoke(addition);
+        plan.reflection().describeAnnotations(additionSite, description);
+        plan.costs().noDynamicAllocation(addition);
+        plan.costs().noIndirectCalls(addition);
+        plan.costs().maxScratchBytes(addition, 4096);
+        BuildReport report = Compiler.emit(plan.freeze());
+        for (CostEvidence e : report.getCostEvidence()) {
+            System.out.println(e);
+        }
+        report.requireSuccess();
+        System.out.println("produced: " + report.getArtifacts()[0].getFileName());
+
+        plan.costs().noDynamicAllocation(division);
+        BuildReport failure = Compiler.emit(plan.freeze());
+        System.out.println(failure.succeeded() + " " + failure.getCostEvidence()[3].getStatus());
+        try {
+            failure.requireSuccess();
+        } catch (BuildException e) {
+            System.out.println("rejected: " + e.getDiagnostics()[0].getCode());
+        }
+    }
+}

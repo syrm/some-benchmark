@@ -1,0 +1,148 @@
+import tenor.util.concurrent.AtomicInt64;
+import tenor.io.IOException;
+import tenor.util.Arrays;
+import tenor.util.regex.Matcher;
+import tenor.util.regex.Pattern;
+
+/**
+ * Benchmarks Game regex-redux with tenor.util.regex, multithreaded like the Rust #6 program: the
+ * input is read, the descriptions and newlines are removed (">.*\n|\n" replaced by nothing), then
+ * the nine variant patterns are counted, one thread per pattern, while another thread applies the
+ * five replacements one at a time (on BENCH_CPU threads when it is set).
+ */
+public class RegexRedux {
+    /**
+     * Runs the tasks on a fixed number of threads that take them in order from a shared counter:
+     * BENCH_CPU threads (benchmark harness) when it holds a positive number, else one per task.
+     */
+    static final class Pool implements Runnable {
+        final Runnable[] tasks;
+        final AtomicInt64 next = new AtomicInt64(0);
+
+        Pool(Runnable[] tasks) {
+            this.tasks = tasks;
+        }
+
+        public void run() {
+            while (true) {
+                int64 i = next.getAndAdd(1);
+                if (i >= (int64) tasks.length) {
+                    return;
+                }
+                tasks[(uint64) i].run();
+            }
+        }
+
+        static uint64 threads(uint64 tasks) {
+            String value = System.getenv("BENCH_CPU");
+            if (value != None and (not value.isEmpty())) {
+                try {
+                    int64 n = Numbers.parseInt64(value);
+                    if (n > 0 and (uint64) n < tasks) {
+                        return (uint64) n;
+                    }
+                } catch (NumberFormatException e) {
+                }
+            }
+            return tasks;
+        }
+
+        void runAll() throws InterruptedException {
+            uint64 n = threads(tasks.length);
+            Thread[] running = new Thread[n];
+            for (uint64 t = 0; t < n; t = t + 1) {
+                running[t] = new Thread(this);
+                running[t].start();
+            }
+            for (uint64 t = 0; t < n; t = t + 1) {
+                running[t].join();
+            }
+        }
+    }
+
+    static final class Count implements Runnable {
+        final String pattern;
+        final String sequence;
+        uint64 result;
+
+        Count(String pattern, String sequence) {
+            this.pattern = pattern;
+            this.sequence = sequence;
+        }
+
+        public void run() {
+            Matcher m = Pattern.compile(pattern).matcher(sequence);
+            uint64 n = 0;
+            while (m.find()) {
+                n = n + 1;
+            }
+            result = n;
+        }
+    }
+
+    static final class Replace implements Runnable {
+        final String sequence;
+        uint64 result;
+
+        Replace(String sequence) {
+            this.sequence = sequence;
+        }
+
+        public void run() {
+            String[] patterns = ["tHa[Nt]", "aND|caN|Ha[DS]|WaS", "a[NSt]|BY", "<[^>]*>", "\\|[^|][^|]*\\|"];
+            String[] replacements = ["<4>", "<3>", "<2>", "|", "-"];
+            String s = sequence;
+            for (uint64 i = 0; i < patterns.length; i = i + 1) {
+                s = Pattern.compile(patterns[i]).matcher(s).replaceAll(replacements[i]);
+            }
+            result = s.length();
+        }
+    }
+
+    /** All of standard input (ASCII), read block by block into a growing array. */
+    static String readAll() throws IOException {
+        uint8[] data = new uint8[1 << 16];
+        uint64 length = 0;
+        while (true) {
+            if (length == data.length) {
+                data = Arrays.copyOf(data, data.length * 2);
+            }
+            (uint64 n, boolean end) = System.in.read(data, length, data.length - length);
+            if (end) {
+                break;
+            }
+            length = length + n;
+        }
+        return String.fromUtf8(data, 0, length);
+    }
+
+    public static void main(String[] args) throws IOException, InterruptedException {
+        String input = readAll();
+        String sequence = Pattern.compile(">.*\n|\n").matcher(input).replaceAll("");
+        String[] variants = [
+            "agggtaaa|tttaccct",
+            "[cgt]gggtaaa|tttaccc[acg]",
+            "a[act]ggtaaa|tttacc[agt]t",
+            "ag[act]gtaaa|tttac[agt]ct",
+            "agg[act]taaa|ttta[agt]cct",
+            "aggg[acg]aaa|ttt[cgt]ccct",
+            "agggt[cgt]aa|tt[acg]accct",
+            "agggta[cgt]a|t[acg]taccct",
+            "agggtaa[cgt]|[acg]ttaccct"];
+        Replace replace = new Replace(sequence);
+        Count[] counts = new Count[variants.length];
+        Runnable[] tasks = new Runnable[variants.length + 1];
+        tasks[0] = replace;
+        for (uint64 i = 0; i < variants.length; i = i + 1) {
+            counts[i] = new Count(variants[i], sequence);
+            tasks[i + 1] = counts[i];
+        }
+        new Pool(tasks).runAll();
+        StringBuilder out = new StringBuilder();
+        for (uint64 i = 0; i < variants.length; i = i + 1) {
+            out.append(variants[i] + " " + counts[i].result + "\n");
+        }
+        out.append("\n" + input.length() + "\n" + sequence.length() + "\n" + replace.result + "\n");
+        System.out.print(out.toString());
+    }
+}

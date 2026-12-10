@@ -1,0 +1,241 @@
+import tenor.math.Numbers;
+
+/**
+ * Benchmarks Game n-body, single-threaded, vectorized with AoS-4 vector<4, fp64> and rsqrtApprox:
+ * each of the 5 bodies' position (x, y, z, 0.0) and dt-scaled velocity u = v * dt stays in a YMM
+ * register (10 YMMs total) across the entire n-step loop. The 10 pairs are evaluated in 3 batches
+ * (4 + 4 + 2) using in-lane vhaddpd + single cross-lane vperm2f128/vblendpd reductions and
+ * Estrin-form 3rd-order Goldschmidt refinement. Velocities (and finished positions p0, p1) are
+ * updated immediately after each batch to minimize YMM live-range pressure and stack spills, while
+ * Batch 2 reuses its duplicated (24, 34, 24, 34) lanes for single-instruction vmovddup/vshufpd
+ * broadcasts.
+ */
+public class NBody {
+    static final int32 N = 5;
+    static final fp64 PI = 3.141592653589793;
+    static final fp64 SOLAR_MASS = 4.0 * PI * PI;
+    static final fp64 DAYS_PER_YEAR = 365.24;
+    static final fp64 DT = 0.01;
+    static final fp64 DT2 = DT * DT;
+
+    static final fp64 M0 = 1.0 * SOLAR_MASS;
+    static final fp64 M1 = 9.54791938424326609e-04 * SOLAR_MASS;
+    static final fp64 M2 = 2.85885980666130812e-04 * SOLAR_MASS;
+    static final fp64 M3 = 4.36624404335156298e-05 * SOLAR_MASS;
+    static final fp64 M4 = 5.15138902046611451e-05 * SOLAR_MASS;
+
+    static void advance(fp64[] px, fp64[] py, fp64[] pz,
+            fp64[] vx, fp64[] vy, fp64[] vz, int32 n) {
+        vector<4, fp64> p0 = vector<4, fp64>.zero().withLane(0, px[0]).withLane(1, py[0]).withLane(2, pz[0]);
+        vector<4, fp64> p1 = vector<4, fp64>.zero().withLane(0, px[1]).withLane(1, py[1]).withLane(2, pz[1]);
+        vector<4, fp64> p2 = vector<4, fp64>.zero().withLane(0, px[2]).withLane(1, py[2]).withLane(2, pz[2]);
+        vector<4, fp64> p3 = vector<4, fp64>.zero().withLane(0, px[3]).withLane(1, py[3]).withLane(2, pz[3]);
+        vector<4, fp64> p4 = vector<4, fp64>.zero().withLane(0, px[4]).withLane(1, py[4]).withLane(2, pz[4]);
+
+        // Store dt-scaled velocities u = v * dt so position updates are pure adds (p += u).
+        vector<4, fp64> vdt = vector<4, fp64>.splat(DT);
+        vector<4, fp64> u0 = vector<4, fp64>.zero().withLane(0, vx[0]).withLane(1, vy[0]).withLane(2, vz[0]) * vdt;
+        vector<4, fp64> u1 = vector<4, fp64>.zero().withLane(0, vx[1]).withLane(1, vy[1]).withLane(2, vz[1]) * vdt;
+        vector<4, fp64> u2 = vector<4, fp64>.zero().withLane(0, vx[2]).withLane(1, vy[2]).withLane(2, vz[2]) * vdt;
+        vector<4, fp64> u3 = vector<4, fp64>.zero().withLane(0, vx[3]).withLane(1, vy[3]).withLane(2, vz[3]) * vdt;
+        vector<4, fp64> u4 = vector<4, fp64>.zero().withLane(0, vx[4]).withLane(1, vy[4]).withLane(2, vz[4]) * vdt;
+
+        vector<4, fp64> c375 = vector<4, fp64>.splat(0.375);
+        vector<4, fp64> c125 = vector<4, fp64>.splat(1.25);
+        vector<4, fp64> c1875 = vector<4, fp64>.splat(1.875);
+
+        // Masks for in-lane vhaddpd (mEven = 0b0101) and cross-lane vblendpd/vperm2f128 (mLow = 0b0011).
+        mask<4> mEven = mask<4>.fromBits(5);
+        mask<4> mLow = mask<4>.fromBits(3);
+
+        // Compile-time constant mass splats and dt^2 (all fold into .rodata memory operands).
+        vector<4, fp64> vdt2 = vector<4, fp64>.splat(DT2);
+        vector<4, fp64> vm0 = vector<4, fp64>.splat(M0);
+        vector<4, fp64> vm1 = vector<4, fp64>.splat(M1);
+        vector<4, fp64> vm2 = vector<4, fp64>.splat(M2);
+        vector<4, fp64> vm3 = vector<4, fp64>.splat(M3);
+        vector<4, fp64> vm4 = vector<4, fp64>.splat(M4);
+
+        for (int32 step = 0; step < n; step = step + 1) {
+            // Phase 1: Compute all 10 pair displacements and all 3 d2 + rsqrt + mag*dt^2 batches up front
+            // so the 3 vrsqrtps / Estrin Goldschmidt chains overlap in parallel on the OoO engine.
+
+            // Batch 0: pairs (0,1), (0,2), (0,3), (0,4) -> d2 lanes: (01, 02, 03, 04)
+            vector<4, fp64> r01 = p0 - p1;
+            vector<4, fp64> r02 = p0 - p2;
+            vector<4, fp64> s01 = r01 * r01;
+            vector<4, fp64> s02 = r02 * r02;
+            vector<4, fp64> ab0 = mEven.select(s01, s02.shuffle([1, 0, 3, 2]))
+                                + mEven.select(s01.shuffle([1, 0, 3, 2]), s02);
+
+            vector<4, fp64> r03 = p0 - p3;
+            vector<4, fp64> r04 = p0 - p4;
+            vector<4, fp64> s03 = r03 * r03;
+            vector<4, fp64> s04 = r04 * r04;
+            vector<4, fp64> cd0 = mEven.select(s03, s04.shuffle([1, 0, 3, 2]))
+                                + mEven.select(s03.shuffle([1, 0, 3, 2]), s04);
+
+            vector<4, fp64> d2_0 = mLow.select(ab0.rotateLanes(2), cd0.rotateLanes(2))
+                                 + mLow.select(ab0, cd0);
+            vector<4, fp64> rq0 = d2_0.<fp32>convert().rsqrtApprox().<fp64>convert();
+            vector<4, fp64> y0 = d2_0 * rq0 * rq0;
+            rq0 = rq0 * ((y0 * c375) * y0 + (c1875 - y0 * c125));
+            vector<4, fp64> mag0 = (rq0 * rq0) * (rq0 * vdt2);
+
+            // Batch 1: pairs (1,2), (1,3), (1,4), (2,3) -> d2 lanes: (12, 13, 14, 23)
+            vector<4, fp64> r12 = p1 - p2;
+            vector<4, fp64> r13 = p1 - p3;
+            vector<4, fp64> s12 = r12 * r12;
+            vector<4, fp64> s13 = r13 * r13;
+            vector<4, fp64> ab1 = mEven.select(s12, s13.shuffle([1, 0, 3, 2]))
+                                + mEven.select(s12.shuffle([1, 0, 3, 2]), s13);
+
+            vector<4, fp64> r14 = p1 - p4;
+            vector<4, fp64> r23 = p2 - p3;
+            vector<4, fp64> s14 = r14 * r14;
+            vector<4, fp64> s23 = r23 * r23;
+            vector<4, fp64> cd1 = mEven.select(s14, s23.shuffle([1, 0, 3, 2]))
+                                + mEven.select(s14.shuffle([1, 0, 3, 2]), s23);
+
+            vector<4, fp64> d2_1 = mLow.select(ab1.rotateLanes(2), cd1.rotateLanes(2))
+                                 + mLow.select(ab1, cd1);
+            vector<4, fp64> rq1 = d2_1.<fp32>convert().rsqrtApprox().<fp64>convert();
+            vector<4, fp64> y1 = d2_1 * rq1 * rq1;
+            rq1 = rq1 * ((y1 * c375) * y1 + (c1875 - y1 * c125));
+            vector<4, fp64> mag1 = (rq1 * rq1) * (rq1 * vdt2);
+
+            // Batch 2: pairs (2,4), (3,4) -> d2/mag2 lanes: (24, 34, 24, 34)
+            vector<4, fp64> r24 = p2 - p4;
+            vector<4, fp64> r34 = p3 - p4;
+            vector<4, fp64> s24 = r24 * r24;
+            vector<4, fp64> s34 = r34 * r34;
+            vector<4, fp64> ab2 = mEven.select(s24, s34.shuffle([1, 0, 3, 2]))
+                                + mEven.select(s24.shuffle([1, 0, 3, 2]), s34);
+
+            vector<4, fp64> d2_2 = ab2 + ab2.rotateLanes(2);
+            vector<4, fp64> rq2 = d2_2.<fp32>convert().rsqrtApprox().<fp64>convert();
+            vector<4, fp64> y2 = d2_2 * rq2 * rq2;
+            rq2 = rq2 * ((y2 * c375) * y2 + (c1875 - y2 * c125));
+            vector<4, fp64> mag2 = (rq2 * rq2) * (rq2 * vdt2);
+
+            // Phase 2: 10 broadcasts (in-lane [0,0,2,2]/[1,1,3,3] on mag2 save 2 Port-5 vinsertf128 ops)
+            vector<4, fp64> t01 = r01 * mag0.shuffle([0, 0, 0, 0]);
+            vector<4, fp64> t02 = r02 * mag0.shuffle([1, 1, 1, 1]);
+            vector<4, fp64> t03 = r03 * mag0.shuffle([2, 2, 2, 2]);
+            vector<4, fp64> t04 = r04 * mag0.shuffle([3, 3, 3, 3]);
+            vector<4, fp64> t12 = r12 * mag1.shuffle([0, 0, 0, 0]);
+            vector<4, fp64> t13 = r13 * mag1.shuffle([1, 1, 1, 1]);
+            vector<4, fp64> t14 = r14 * mag1.shuffle([2, 2, 2, 2]);
+            vector<4, fp64> t23 = r23 * mag1.shuffle([3, 3, 3, 3]);
+            vector<4, fp64> t24 = r24 * mag2.shuffle([0, 0, 2, 2]);
+            vector<4, fp64> t34 = r34 * mag2.shuffle([1, 1, 3, 3]);
+
+            u0 = u0 - ((t01 * vm1 + t02 * vm2) + (t03 * vm3 + t04 * vm4));
+            u1 = u1 + (t01 * vm0 - t12 * vm2) - (t13 * vm3 + t14 * vm4);
+            u2 = u2 + (t02 * vm0 + t12 * vm1) - (t23 * vm3 + t24 * vm4);
+            u3 = u3 + (t03 * vm0 + t13 * vm1) + (t23 * vm2 - t34 * vm4);
+            u4 = u4 + ((t04 * vm0 + t14 * vm1) + (t24 * vm2 + t34 * vm3));
+
+            p0 = p0 + u0;
+            p1 = p1 + u1;
+            p2 = p2 + u2;
+            p3 = p3 + u3;
+            p4 = p4 + u4;
+        }
+
+        vector<4, fp64> invDt = vector<4, fp64>.splat(1.0 / DT);
+        vector<4, fp64> v0 = u0 * invDt;
+        vector<4, fp64> v1 = u1 * invDt;
+        vector<4, fp64> v2 = u2 * invDt;
+        vector<4, fp64> v3 = u3 * invDt;
+        vector<4, fp64> v4 = u4 * invDt;
+
+        px[0] = p0.lane(0); py[0] = p0.lane(1); pz[0] = p0.lane(2);
+        px[1] = p1.lane(0); py[1] = p1.lane(1); pz[1] = p1.lane(2);
+        px[2] = p2.lane(0); py[2] = p2.lane(1); pz[2] = p2.lane(2);
+        px[3] = p3.lane(0); py[3] = p3.lane(1); pz[3] = p3.lane(2);
+        px[4] = p4.lane(0); py[4] = p4.lane(1); pz[4] = p4.lane(2);
+
+        vx[0] = v0.lane(0); vy[0] = v0.lane(1); vz[0] = v0.lane(2);
+        vx[1] = v1.lane(0); vy[1] = v1.lane(1); vz[1] = v1.lane(2);
+        vx[2] = v2.lane(0); vy[2] = v2.lane(1); vz[2] = v2.lane(2);
+        vx[3] = v3.lane(0); vy[3] = v3.lane(1); vz[3] = v3.lane(2);
+        vx[4] = v4.lane(0); vy[4] = v4.lane(1); vz[4] = v4.lane(2);
+    }
+
+    static fp64 energy(fp64[] px, fp64[] py, fp64[] pz,
+            fp64[] vx, fp64[] vy, fp64[] vz, fp64[] mass) {
+        fp64 e = 0.0;
+        for (int32 i = 0; i < N; i = i + 1) {
+            e = e + 0.5 * mass[i] * (vx[i] * vx[i] + vy[i] * vy[i] + vz[i] * vz[i]);
+            for (int32 j = i + 1; j < N; j = j + 1) {
+                fp64 dx = px[i] - px[j];
+                fp64 dy = py[i] - py[j];
+                fp64 dz = pz[i] - pz[j];
+                e = e - mass[i] * mass[j] / Math.sqrt(dx * dx + dy * dy + dz * dz);
+            }
+        }
+        return e;
+    }
+
+    public static void main(String[] args) {
+        int32 n = args.length > 0 ? Numbers.parseInt32(args[0]) : 50000000;
+        fp64[] px = [
+            0.0,
+            4.84143144246472090e+00,
+            8.34336671824457987e+00,
+            1.28943695621391310e+01,
+            1.53796971148509165e+01
+        ];
+        fp64[] py = [
+            0.0,
+            -1.16032004402742839e+00,
+            4.12479856412430479e+00,
+            -1.51111514016986312e+01,
+            -2.59193146099879641e+01
+        ];
+        fp64[] pz = [
+            0.0,
+            -1.03622044471123109e-01,
+            -4.03523417114321381e-01,
+            -2.23307578892655734e-01,
+            1.79258772950371181e-01
+        ];
+        fp64[] vx = [
+            0.0,
+            1.66007664274403694e-03 * DAYS_PER_YEAR,
+            -2.76742510726862411e-03 * DAYS_PER_YEAR,
+            2.96460137564761618e-03 * DAYS_PER_YEAR,
+            2.68067772490389322e-03 * DAYS_PER_YEAR
+        ];
+        fp64[] vy = [
+            0.0,
+            7.69901118419740425e-03 * DAYS_PER_YEAR,
+            4.99852801234917238e-03 * DAYS_PER_YEAR,
+            2.37847173959480950e-03 * DAYS_PER_YEAR,
+            1.62824170038242295e-03 * DAYS_PER_YEAR
+        ];
+        fp64[] vz = [
+            0.0,
+            -6.90460016972063023e-05 * DAYS_PER_YEAR,
+            2.30417297573763929e-05 * DAYS_PER_YEAR,
+            -2.96589568540237556e-05 * DAYS_PER_YEAR,
+            -9.51592254519715870e-05 * DAYS_PER_YEAR
+        ];
+        fp64[] mass = [M0, M1, M2, M3, M4];
+        fp64 mx = 0.0;
+        fp64 my = 0.0;
+        fp64 mz = 0.0;
+        for (int32 i = 0; i < N; i = i + 1) {
+            mx = mx + vx[i] * mass[i];
+            my = my + vy[i] * mass[i];
+            mz = mz + vz[i] * mass[i];
+        }
+        vx[0] = -mx / SOLAR_MASS;
+        vy[0] = -my / SOLAR_MASS;
+        vz[0] = -mz / SOLAR_MASS;
+        System.out.println(Fixed.nine(energy(px, py, pz, vx, vy, vz, mass)));
+        advance(px, py, pz, vx, vy, vz, n);
+        System.out.println(Fixed.nine(energy(px, py, pz, vx, vy, vz, mass)));
+    }
+}

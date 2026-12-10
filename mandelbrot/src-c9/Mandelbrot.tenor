@@ -1,0 +1,110 @@
+import tenor.math.Numbers;
+import tenor.util.concurrent.AtomicInt32;
+
+/**
+ * Benchmarks Game mandelbrot, multithreaded: worker threads take rows from an atomic counter;
+ * each group of eight pixels (one output byte) is iterated with vector<8, fp64> lanes, the
+ * escape test on the previous z clearing the pixel bits, until all eight escape or 50 iterations
+ * are done (the scheme of the C #9 program). The PBM image is written as bytes by System.out.write.
+ */
+public class Mandelbrot {
+    static final int32 ITERATIONS = 50;
+
+    static final class Rows implements Runnable {
+        final int32 size;
+        final fp64[] initialR;
+        final fp64[] initialI;
+        final uint8[] pixels;
+        final AtomicInt32 next;
+
+        Rows(int32 size, fp64[] initialR, fp64[] initialI, uint8[] pixels, AtomicInt32 next) {
+            this.size = size;
+            this.initialR = initialR;
+            this.initialI = initialI;
+            this.pixels = pixels;
+            this.next = next;
+        }
+
+        public void run() {
+            vector<8, fp64> limit = vector<8, fp64>.splat(4.0);
+            vector<8, fp64> two = vector<8, fp64>.splat(2.0);
+            uint64 bytesPerRow = (uint64) size / 8;
+            while (true) {
+                int32 y = next.getAndAdd(1);
+                if (y >= size) {
+                    break;
+                }
+                vector<8, fp64> ci = vector<8, fp64>.splat(initialI[y]);
+                uint64 row = (uint64) y * bytesPerRow;
+                for (uint64 x = 0; x < bytesPerRow; x = x + 1) {
+                    vector<8, fp64> cr = vector<8, fp64>.load(initialR, x * 8);
+                    vector<8, fp64> r = cr;
+                    vector<8, fp64> i = ci;
+                    mask<8> inside = mask<8>.splat(true);
+                    int32 n = ITERATIONS;
+                    while (true) {
+                        vector<8, fp64> rr = r * r;
+                        vector<8, fp64> ii = i * i;
+                        vector<8, fp64> ri = r * i;
+                        inside = inside.intersection((rr + ii).greaterThan(limit).invert());
+                        r = rr - ii + cr;
+                        i = two * ri + ci;
+                        n = n - 1;
+                        if (n == 0 or (not inside.any())) {
+                            break;
+                        }
+                    }
+                    uint32 bits = 0;
+                    for (uint64 k = 0; k < 8; k = k + 1) {
+                        bits = bits << 1;
+                        if (inside.lane(k)) {
+                            bits = bits | 1;
+                        }
+                    }
+                    pixels[row + x] = (uint8) bits;
+                }
+            }
+        }
+    }
+
+    /** BENCH_CPU when it holds a positive number, else the logical processors available to the process
+     * (its affinity mask included). */
+    static uint64 processors() {
+        String value = System.getenv("BENCH_CPU");
+        if (value != None and (not value.isEmpty())) {
+            try {
+                int64 n = Numbers.parseInt64(value);
+                if (n > 0) {
+                    return (uint64) n;
+                }
+            } catch (NumberFormatException e) {
+            }
+        }
+        return (uint64) Runtime.getRuntime().availableProcessors();
+    }
+
+    public static void main(String[] args) throws InterruptedException {
+        int32 requested = args.length > 0 ? Numbers.parseInt32(args[0]) : 16000;
+        int32 size = (requested + 7) / 8 * 8;
+        fp64[] initialR = new fp64[(uint64) size];
+        fp64[] initialI = new fp64[(uint64) size];
+        for (int32 xy = 0; xy < size; xy = xy + 1) {
+            initialR[xy] = 2.0 / (fp64) size * (fp64) xy - 1.5;
+            initialI[xy] = 2.0 / (fp64) size * (fp64) xy - 1.0;
+        }
+        uint8[] pixels = new uint8[(uint64) size * (uint64) size / 8];
+        AtomicInt32 next = new AtomicInt32(0);
+        uint64 threads = processors();
+        Thread[] running = new Thread[threads];
+        for (uint64 t = 0; t < threads; t = t + 1) {
+            running[t] = new Thread(new Rows(size, initialR, initialI, pixels, next));
+            running[t].start();
+        }
+        for (uint64 t = 0; t < threads; t = t + 1) {
+            running[t].join();
+        }
+        System.out.print("P4\n" + size + " " + size + "\n");
+        System.out.write(pixels, 0, pixels.length);
+        System.out.flush();
+    }
+}

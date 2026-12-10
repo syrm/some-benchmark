@@ -1,0 +1,8 @@
+@Target([ElementType.TYPE, ElementType.METHOD])
+@Retention(RetentionPolicy.RUNTIME)
+public @interface Description {
+    String value();
+    String since() default "";
+    int32 weight() default -2;
+    boolean active() default true;
+}

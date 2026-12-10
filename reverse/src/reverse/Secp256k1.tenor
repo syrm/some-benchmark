@@ -1,0 +1,42 @@
+import tenor.interop.Span;
+
+/**
+ * secp256k1 public-key operations backed by a native, hardware-accelerated library
+ * (bitcoin-core/libsecp256k1): field and scalar arithmetic in optimized assembly, with the
+ * precomputed generator table and the GLV endomorphism. A single shared context is created once by
+ * init() from the main thread; derive() and decompress() are then called from any worker thread, as
+ * secp256k1_ec_pubkey_create and _parse are thread-safe on a shared const context.
+ */
+public final class Secp256k1 {
+    private Secp256k1() { }
+
+    private static native uint32 initContext();
+    private static native uint32 derivePublicKey(Span seckey, Span out);
+    private static native uint32 decompressPublicKey(Span compressed, Span out);
+
+    /** Creates the shared native context once, before any worker thread starts. */
+    public static void init() {
+        unsafe {
+            if (initContext() == 0) {
+                throw new IllegalStateException("libsecp256k1 context creation failed");
+            }
+        }
+    }
+
+    /**
+     * Writes the uncompressed public key (65 bytes: 0x04 || X || Y) of a 32-byte secret key.
+     * Returns false when the scalar is not a valid secret key, in which case the caller draws another.
+     */
+    public static boolean derive(Span seckey, Span out) {
+        unsafe {
+            return derivePublicKey(seckey, out) != 0;
+        }
+    }
+
+    /** Expands a 33-byte compressed public key (0x02/0x03 || X) into the 65-byte uncompressed form. */
+    public static boolean decompress(Span compressed, Span out) {
+        unsafe {
+            return decompressPublicKey(compressed, out) != 0;
+        }
+    }
+}

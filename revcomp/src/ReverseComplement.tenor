@@ -1,0 +1,527 @@
+import tenor.io.IOException;
+import tenor.util.ArrayList;
+
+/**
+ * Benchmarks Game reverse-complement, multithreaded, with reading, parsing and processing
+ * overlapped. The main thread reads standard input into blocks of 16 MiB that a helper thread
+ * allocates and touches ahead (the page faults of fresh memory stay off the read path); the blocks
+ * are kept, without being gathered into one array. Each full block is cut after its last newline
+ * (the partial line moves to the next block) and handed to a parser thread, which publishes each
+ * sequence as soon as it is complete, so the sequences already read are processed while the next
+ * ones are read. Each sequence is cut into output chunks of 8192 lines that worker threads
+ * reverse-complement in parallel into their own buffer (reading the blocks backwards), and the
+ * chunks are written in order. A sequence whose lines all have 60 nucleotides is read in place;
+ * another one is first compacted into its own array (newlines removed).
+ */
+public class ReverseComplement {
+    static final uint64 LINE = 60;
+    static final uint64 CHUNK_LINES = 8192;
+    static final uint64 CHUNK = LINE * CHUNK_LINES;
+    static final uint64 BLOCK = 16777216;
+    /** Blocks prepared ahead of the reader. */
+    static final uint64 AHEAD = 4;
+    /** Returned by Shared.take when no chunk remains. */
+    static final uint64 DONE = 18446744073709551615;
+
+    /** Complete lines of a sequence body inside one array: bytes [start, end). */
+    static final class Segment {
+        final uint8[] data;
+        final uint64 start;
+        final uint64 end;
+        /** Index in the sequence of the first nucleotide of the segment. */
+        final uint64 first;
+        /** Number of nucleotides of the segment. */
+        final uint64 count;
+
+        Segment(uint8[] data, uint64 start, uint64 end, uint64 first, uint64 count) {
+            this.data = data;
+            this.start = start;
+            this.end = end;
+            this.first = first;
+            this.count = count;
+        }
+    }
+
+    /** One complete sequence: header line (without its newline) and the segments of its body. */
+    static final class Sequence {
+        final uint8[] header;
+        final Segment[] segments;
+        /** Number of nucleotides. */
+        final uint64 count;
+        /** True if the body still contains a newline after every 60 nucleotides. */
+        final boolean lines;
+        final uint64 chunks;
+        /** Index of the first output chunk of this sequence in the global chunk order. */
+        uint64 firstChunk;
+
+        Sequence(uint8[] header, Segment[] segments, uint64 count, boolean lines) {
+            this.header = header;
+            this.segments = segments;
+            this.count = count;
+            this.lines = lines;
+            this.chunks = count == 0 ? 1 : (count + CHUNK - 1) / CHUNK;
+        }
+    }
+
+    /** Published sequences, distribution of their chunks and the turn of the ordered writes. */
+    static final class Shared {
+        final uint8[] complement;
+        final Object jobs = new Object();
+        final ArrayList<Sequence> sequences = new ArrayList<Sequence>();
+        uint64 available;
+        uint64 nextJob;
+        boolean finished;
+        final Object output = new Object();
+        uint64 writeTurn;
+
+        Shared(uint8[] complement) {
+            this.complement = complement;
+        }
+
+        void publish(Sequence s) {
+            synchronized (jobs) {
+                s.firstChunk = available;
+                sequences.add(s);
+                available = available + s.chunks;
+                jobs.notifyAll();
+            }
+        }
+
+        void finish() {
+            synchronized (jobs) {
+                finished = true;
+                jobs.notifyAll();
+            }
+        }
+
+        /** Next chunk to process, waiting for the reader if needed; DONE when none remains. */
+        uint64 take() throws InterruptedException {
+            synchronized (jobs) {
+                while (nextJob >= available and (not finished)) {
+                    jobs.wait();
+                }
+                if (nextJob >= available) {
+                    return DONE;
+                }
+                uint64 chunk = nextJob;
+                nextJob = chunk + 1;
+                return chunk;
+            }
+        }
+
+        /** Sequence owning a published chunk. */
+        Sequence owner(uint64 chunk) {
+            synchronized (jobs) {
+                uint64 i = sequences.size() - 1;
+                while (sequences.get(i).firstChunk > chunk) {
+                    i = i - 1;
+                }
+                return sequences.get(i);
+            }
+        }
+    }
+
+    /** Parser thread: parses the input lines block after block and publishes the complete sequences. */
+    static final class Parser implements Runnable {
+        final Shared shared;
+        /** True once a header has been seen (text before the first header is ignored). */
+        boolean inSequence;
+        uint8[] header = new uint8[0];
+        ArrayList<Segment> segments = new ArrayList<Segment>();
+        uint64 count;
+        boolean uniform;
+        boolean shortLine;
+        final Object lock = new Object();
+        final ArrayList<uint8[]> blocks = new ArrayList<uint8[]>();
+        final ArrayList<uint64> ends = new ArrayList<uint64>();
+        boolean closed;
+
+        Parser(Shared shared) {
+            this.shared = shared;
+        }
+
+        /** Hands the complete lines data[0, end) to the parser thread. */
+        void put(uint8[] data, uint64 end) {
+            synchronized (lock) {
+                blocks.add(data);
+                ends.add(end);
+                lock.notifyAll();
+            }
+        }
+
+        void close() {
+            synchronized (lock) {
+                closed = true;
+                lock.notifyAll();
+            }
+        }
+
+        public void run() {
+            try {
+                while (true) {
+                    uint8[] data;
+                    uint64 end;
+                    synchronized (lock) {
+                        while (blocks.size() == 0 and (not closed)) {
+                            lock.wait();
+                        }
+                        if (blocks.size() == 0) {
+                            break;
+                        }
+                        data = blocks.removeAt(0);
+                        end = ends.removeAt(0);
+                    }
+                    parse(data, end);
+                }
+            } catch (InterruptedException e) {
+                throw new IllegalStateException("interrupted");
+            }
+            finish();
+            shared.finish();
+        }
+
+        /** Parses the complete lines of data[0, end); the last one lacks its newline at the end of input. */
+        void parse(uint8[] data, uint64 end) {
+            uint64 i = 0;
+            uint64 segmentStart = 0;
+            uint64 segmentFirst = count;
+            while (i < end) {
+                if (data[i] == 62) {
+                    addSegment(data, segmentStart, i, segmentFirst);
+                    finish();
+                    uint64 h = i;
+                    while (i < end and data[i] != 10) {
+                        i = i + 1;
+                    }
+                    header = new uint8[i - h];
+                    System.arraycopy(data, h, header, 0, i - h);
+                    if (i < end) {
+                        i = i + 1;
+                    }
+                    inSequence = true;
+                    segments = new ArrayList<Segment>();
+                    count = 0;
+                    uniform = true;
+                    shortLine = false;
+                    segmentStart = i;
+                    segmentFirst = 0;
+                    continue;
+                }
+                if (not inSequence) {
+                    while (i < end and data[i] != 10) {
+                        i = i + 1;
+                    }
+                    i = i + 1;
+                    continue;
+                }
+                // A full line (60 nucleotides and a newline) is recognized with one test of its
+                // end and a branch-free check that it contains no other newline.
+                if (i + LINE < end and data[i + LINE] == 10) {
+                    uint32 inner = 0;
+                    for (uint64 k = 0; k < LINE; k = k + 1) {
+                        inner = inner | (data[i + k] == 10 ? (uint32) 1 : (uint32) 0);
+                    }
+                    if (inner == 0) {
+                        if (shortLine) {
+                            uniform = false;
+                        }
+                        count = count + LINE;
+                        i = i + LINE + 1;
+                        continue;
+                    }
+                }
+                uint64 start = i;
+                while (i < end and data[i] != 10) {
+                    i = i + 1;
+                }
+                uint64 column = i - start;
+                count = count + column;
+                if (shortLine or column > LINE) {
+                    uniform = false;
+                }
+                if (column != LINE) {
+                    shortLine = true;
+                }
+                if (i < end) {
+                    i = i + 1;
+                }
+            }
+            addSegment(data, segmentStart, end, segmentFirst);
+        }
+
+        void addSegment(uint8[] data, uint64 start, uint64 end, uint64 first) {
+            if (inSequence and end > start) {
+                segments.add(new Segment(data, start, end, first, count - first));
+            }
+        }
+
+        /** Publishes the current sequence, if any. */
+        void finish() {
+            if (not inSequence) {
+                return;
+            }
+            Segment[] parts;
+            if (uniform) {
+                parts = new Segment[segments.size()];
+                for (uint64 k = 0; k < segments.size(); k = k + 1) {
+                    parts[k] = segments.get(k);
+                }
+            } else {
+                uint8[] packed = new uint8[count];
+                uint64 w = 0;
+                for (uint64 k = 0; k < segments.size(); k = k + 1) {
+                    Segment g = segments.get(k);
+                    uint8[] data = g.data;
+                    for (uint64 r = g.start; r < g.end; r = r + 1) {
+                        if (data[r] != 10) {
+                            packed[w] = data[r];
+                            w = w + 1;
+                        }
+                    }
+                }
+                parts = [new Segment(packed, 0, count, 0, count)];
+            }
+            shared.publish(new Sequence(header, parts, count, uniform));
+            inSequence = false;
+        }
+    }
+
+    static final class Worker implements Runnable {
+        final Shared shared;
+
+        Worker(Shared shared) {
+            this.shared = shared;
+        }
+
+        public void run() {
+            uint8[] complement = shared.complement;
+            uint8[] text = new uint8[CHUNK + CHUNK_LINES + 1];
+            try {
+                while (true) {
+                    uint64 chunk = shared.take();
+                    if (chunk == DONE) {
+                        break;
+                    }
+                    Sequence s = shared.owner(chunk);
+                    uint64 c = chunk - s.firstChunk;
+                    // Output nucleotides [first, last) of the reversed sequence.
+                    uint64 first = c * CHUNK;
+                    uint64 last = first + CHUNK < s.count ? first + CHUNK : s.count;
+                    uint64 k = 0;
+                    uint64 needed = s.header.length + 1 + (last - first) + CHUNK_LINES + 1;
+                    if (needed > text.length) {
+                        text = new uint8[needed];
+                    }
+                    if (c == 0) {
+                        for (uint64 i = 0; i < s.header.length; i = i + 1) {
+                            text[k] = s.header[i];
+                            k = k + 1;
+                        }
+                        text[k] = 10;
+                        k = k + 1;
+                    }
+                    uint64 j = first;
+                    if (j < last) {
+                        // Input nucleotide q = count - 1 - j, in the last segment starting at or before it.
+                        Segment[] segments = s.segments;
+                        uint64 q = s.count - 1 - j;
+                        uint64 g = segments.length - 1;
+                        while (segments[g].first > q or segments[g].count == 0) {
+                            g = g - 1;
+                        }
+                        Segment segment = segments[g];
+                        uint8[] data = segment.data;
+                        if (s.lines) {
+                            // Offset of the nucleotide in its segment: local + local / 60 with newlines.
+                            uint64 local = q - segment.first;
+                            uint64 p = segment.start + local + local / LINE;
+                            uint64 column = local % LINE;
+                            while (j < last) {
+                                uint64 end = j + LINE < last ? j + LINE : last;
+                                while (j < end) {
+                                    text[k] = complement[data[p]];
+                                    k = k + 1;
+                                    j = j + 1;
+                                    if (column != 0) {
+                                        p = p - 1;
+                                        column = column - 1;
+                                    } else if (p != segment.start) {
+                                        p = p - 2;
+                                        column = LINE - 1;
+                                    } else if (j < last) {
+                                        // Start of the segment: continue at the end of the previous one.
+                                        g = g - 1;
+                                        while (segments[g].count == 0) {
+                                            g = g - 1;
+                                        }
+                                        segment = segments[g];
+                                        data = segment.data;
+                                        uint64 back = segment.count - 1;
+                                        p = segment.start + back + back / LINE;
+                                        column = back % LINE;
+                                    }
+                                }
+                                text[k] = 10;
+                                k = k + 1;
+                            }
+                        } else {
+                            // Compacted sequence: a single segment without newlines.
+                            uint64 p = segment.start + q;
+                            while (j < last) {
+                                uint64 end = j + LINE < last ? j + LINE : last;
+                                while (j < end) {
+                                    text[k] = complement[data[p]];
+                                    k = k + 1;
+                                    j = j + 1;
+                                    p = p - 1;
+                                }
+                                text[k] = 10;
+                                k = k + 1;
+                            }
+                        }
+                    }
+                    synchronized (shared.output) {
+                        while (shared.writeTurn != chunk) {
+                            shared.output.wait();
+                        }
+                        System.out.write(text, 0, k);
+                        shared.writeTurn = chunk + 1;
+                        shared.output.notifyAll();
+                    }
+                }
+            } catch (InterruptedException e) {
+                throw new IllegalStateException("interrupted");
+            }
+        }
+    }
+
+    /** Blocks allocated and touched ahead of the reader by a helper thread (page faults off the read path). */
+    static final class Supply implements Runnable {
+        final Object lock = new Object();
+        final ArrayList<uint8[]> ready = new ArrayList<uint8[]>();
+        boolean stopped;
+
+        public void run() {
+            try {
+                while (true) {
+                    synchronized (lock) {
+                        while (ready.size() >= AHEAD and (not stopped)) {
+                            lock.wait();
+                        }
+                        if (stopped) {
+                            return;
+                        }
+                    }
+                    uint8[] b = new uint8[BLOCK];
+                    for (uint64 i = 0; i < BLOCK; i = i + 4096) {
+                        b[i] = 1;
+                    }
+                    synchronized (lock) {
+                        ready.add(b);
+                        lock.notifyAll();
+                    }
+                }
+            } catch (InterruptedException e) {
+                throw new IllegalStateException("interrupted");
+            }
+        }
+
+        uint8[] take() throws InterruptedException {
+            synchronized (lock) {
+                while (ready.size() == 0) {
+                    lock.wait();
+                }
+                uint8[] b = ready.removeAt(0);
+                lock.notifyAll();
+                return b;
+            }
+        }
+
+        void stop() {
+            synchronized (lock) {
+                stopped = true;
+                lock.notifyAll();
+            }
+        }
+    }
+
+    static uint8[] complementTable() {
+        uint8[] t = new uint8[256];
+        for (uint64 i = 0; i < 256; i = i + 1) {
+            t[i] = (uint8) i;
+        }
+        String from = "ACGTUMRWSYKVHDBNacgtumrwsykvhdbn";
+        String to = "TGCAAKYWSRMBDHVNTGCAAKYWSRMBDHVN";
+        uint8[] f = from.toUtf8();
+        uint8[] g = to.toUtf8();
+        for (uint64 i = 0; i < f.length; i = i + 1) {
+            t[f[i]] = g[i];
+        }
+        return t;
+    }
+
+    /** BENCH_CPU when it holds a positive number, else the logical processors available to the process
+     * (its affinity mask included). */
+    static uint64 processors() {
+        String value = System.getenv("BENCH_CPU");
+        if (value != None and (not value.isEmpty())) {
+            try {
+                int64 n = Numbers.parseInt64(value);
+                if (n > 0) {
+                    return (uint64) n;
+                }
+            } catch (NumberFormatException e) {
+            }
+        }
+        return (uint64) Runtime.getRuntime().availableProcessors();
+    }
+
+    public static void main(String[] args) throws IOException, InterruptedException {
+        Shared shared = new Shared(complementTable());
+        uint64 threads = processors();
+        Thread[] running = new Thread[threads];
+        for (uint64 t = 0; t < threads; t = t + 1) {
+            running[t] = new Thread(new Worker(shared));
+            running[t].start();
+        }
+        Supply supply = new Supply();
+        Thread supplier = new Thread(supply);
+        supplier.start();
+        Parser parser = new Parser(shared);
+        Thread parsing = new Thread(parser);
+        parsing.start();
+        uint8[] block = supply.take();
+        uint64 used = 0;
+        while (true) {
+            if (used == block.length) {
+                // Full block: its complete lines go to the parser, the partial last line moves to the
+                // next block (twice as large if the block holds no newline or a long partial line).
+                uint64 e = used;
+                while (e > 0 and block[e - 1] != 10) {
+                    e = e - 1;
+                }
+                if (e > 0) {
+                    parser.put(block, e);
+                }
+                uint64 tail = used - e;
+                uint8[] next = tail > BLOCK / 2 ? new uint8[tail * 2] : supply.take();
+                System.arraycopy(block, e, next, 0, tail);
+                block = next;
+                used = tail;
+            }
+            (uint64 n, boolean end) = System.in.read(block, used, block.length - used);
+            if (end) {
+                break;
+            }
+            used = used + n;
+        }
+        supply.stop();
+        parser.put(block, used);
+        parser.close();
+        parsing.join();
+        for (uint64 t = 0; t < threads; t = t + 1) {
+            running[t].join();
+        }
+        System.out.flush();
+    }
+}

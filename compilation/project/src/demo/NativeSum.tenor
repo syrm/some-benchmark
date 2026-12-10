@@ -1,0 +1,11 @@
+import tenor.interop.Span;
+
+public final class NativeSum {
+    private static native uint32 checksum(Span data);
+
+    public static uint32 compute(Span data) {
+        unsafe {
+            return checksum(data);
+        }
+    }
+}

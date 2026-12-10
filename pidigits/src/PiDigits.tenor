@@ -1,0 +1,88 @@
+import tenor.math.BigInteger;
+import tenor.math.Numbers;
+
+/**
+ * Benchmarks Game pidigits with tenor.math.BigInteger: Algorithm B (num, acc, den) with an O(1)
+ * top-limb interval check for extract(3) / extract(4), single-threaded as the task requires;
+ * digits are printed 10 per line with the running count.
+ */
+public class PiDigits {
+    public static void main(String[] args) {
+        int32 n = args.length > 0 ? Numbers.parseInt32(args[0]) : 10000;
+        BigInteger num = BigInteger.ONE;
+        BigInteger acc = BigInteger.ZERO;
+        BigInteger den = BigInteger.ONE;
+        int64 k = 0;
+        int32 i = 0;
+        StringBuilder line = new StringBuilder();
+        StringBuilder out = new StringBuilder();
+        while (i < n) {
+            // Next term: acc = (acc + 2*num) * (2k + 1), den = den * (2k + 1), num = num * k.
+            k = k + 1;
+            int64 k2 = k * 2 + 1;
+            acc = acc.add(num.shiftLeft(1));
+            acc = acc.multiply(k2);
+            den = den.multiply(k2);
+            num = num.multiply(k);
+            if (num.compareTo(acc) > 0) {
+                continue;
+            }
+            // Extract digit when floor((3*num + acc) / den) == floor((4*num + acc) / den).
+            // Since num > 0 and num <= acc, all three magnitudes are strictly positive here.
+            int32 digit = -1;
+            uint64 denBits = den.bitLength();
+            if (denBits > 58 and acc.bitLength() <= denBits + 3 and num.bitLength() <= denBits + 2) {
+                uint64 s = denBits - 58;
+                int64 dHi = den.shiftRight(s).toInt64Exact();
+                int64 nHi = num.shiftRight(s).toInt64Exact();
+                int64 aHi = acc.shiftRight(s).toInt64Exact();
+                int64 n3a = nHi * 3 + aHi;
+                int64 n4a = n3a + nHi;
+                int64 dHi1 = dHi + 1;
+                int64 lo3 = n3a / dHi1;
+                int64 hi4 = (n4a + 5) / dHi;
+                if (lo3 == hi4) {
+                    digit = (int32) lo3;
+                } else {
+                    int64 hi3 = (n3a + 4) / dHi;
+                    int64 lo4 = n4a / dHi1;
+                    if (hi3 < lo4) {
+                        continue;
+                    }
+                }
+            }
+            if (digit < 0) {
+                BigInteger d3 = num.multiply(3).add(acc).divide(den);
+                BigInteger d4 = num.shiftLeft(2).add(acc).divide(den);
+                if (d3.compareTo(d4) != 0) {
+                    continue;
+                }
+                digit = d3.toInt32Exact();
+            }
+            line.append((char) (48 + digit));
+            i = i + 1;
+            if (i % 10 == 0) {
+                out.append(line.toString() + "\t:" + i + "\n");
+                line = new StringBuilder();
+                if (out.length() > 65536) {
+                    System.out.print(out.toString());
+                    out = new StringBuilder();
+                }
+            }
+            if (i == n) {
+                break;
+            }
+            // Eliminate digit: acc = (acc - digit * den) * 10, num = num * 10.
+            if (digit != 0) {
+                acc = acc.subtract(den.multiply((int64) digit));
+            }
+            acc = acc.multiply(10);
+            num = num.multiply(10);
+        }
+        if (i % 10 != 0) {
+            String pad = " ".repeat((uint64) (10 - n % 10));
+            out.append(line.toString() + pad + "\t:" + n + "\n");
+        }
+        System.out.print(out.toString());
+    }
+}

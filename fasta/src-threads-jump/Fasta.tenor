@@ -1,0 +1,319 @@
+import tenor.math.Numbers;
+
+/**
+ * Benchmarks Game fasta, multithreaded without any sequential section: the random sequences are
+ * cut into blocks of 16384 lines and each block computes the generator state at its start by an
+ * exact jump-ahead (the generator is an affine map modulo IM, so n steps are one affine map,
+ * composed by squaring). Inside a block, the kernels of the single-threaded program: 12-lane LCG
+ * with the 12-step jump and a selection table (one load per nucleotide) for both sequences.
+ * Worker threads (BENCH_CPU, else the available processors) take the blocks in turn; only the
+ * output is ordered: a block is written after the previous one, and its writer wakes only the
+ * worker of the next block (each worker waits on its own monitor).
+ */
+public class Fasta {
+    static final uint32 IM = 139968;
+    static final uint32 IA = 3877;
+    static final uint32 IC = 29573;
+    // Exact 12-step jump-ahead constants: s_{k+12} = (s_k * A12 + C12) % IM.
+    // Max intermediate: 2449 * 139967 + 133476 = 342,912,659 < 2^32.
+    static final uint32 A12 = 2449;
+    static final uint32 C12 = 133476;
+    // Modular inverse of IA mod IM: 3877 * 80941 = 1 (mod 139968).
+    static final uint32 INV_IA = 80941;
+    static final uint64 LINE = 60;
+    static final uint64 BLOCK_LINES = 16384;
+    static final uint64 BLOCK = BLOCK_LINES * LINE;
+    static final uint64 REPEAT_TILES = 16;
+
+    static final String ALU =
+        "GGCCGGGCGCGGTGGCTCACGCCTGTAATCCCAGCACTTTGG"
+        + "GAGGCCGAGGCGGGCGGATCACCTGAGGTCAGGAGTTCGAGA"
+        + "CCAGCCTGGCCAACATGGTGAAACCCCGTCTCTACTAAAAAT"
+        + "ACAAAAATTAGCCGGGCGTGGTGGCGCGCGCCTGTAATCCCA"
+        + "GCTACTCGGGAGGCTGAGGCAGGAGAATCGCTTGAACCCGGG"
+        + "AGGCGGAGGTTGCAGTGAGCCGAGATCGCGCCACTGCACTCC"
+        + "AGCCTGGGCGACAGAGCGAGACTCCGTCTCAAAAA";
+
+    /** Previous LCG state: inverse of s -> (s * IA + IC) % IM. */
+    static uint32 prevSeed(uint32 s) {
+        return (uint32) ((((uint64) s + (uint64) (IM - IC)) * (uint64) INV_IA) % (uint64) IM);
+    }
+
+    /** The generator state n steps after s: the affine map s -> (IA * s + IC) % IM applied n times. */
+    static uint32 jump(uint32 s, uint64 n) {
+        uint64 m = (uint64) IM;
+        uint64 a = 1;               // result map: s -> (a * s + c) % IM, identity at first
+        uint64 c = 0;
+        uint64 ba = (uint64) IA;    // the map applied 2^k times
+        uint64 bc = (uint64) IC;
+        uint64 left = n;
+        while (left > 0) {
+            if (left % 2 == 1) {
+                a = (ba * a) % m;
+                c = (ba * c + bc) % m;
+            }
+            bc = (ba * bc + bc) % m;
+            ba = (ba * ba) % m;
+            left = left / 2;
+        }
+        return (uint32) ((a * (uint64) s + c) % m);
+    }
+
+    /** The ALU sequence repeated over count nucleotides, in lines of 60. */
+    static void repeat(String header, uint64 count) {
+        System.out.print(header);
+        uint8[] alu = ALU.toUtf8();
+        uint64 len = alu.length;
+        // One period of the formatted text: len lines of 60 nucleotides cover len * 60 nucleotides.
+        uint64 periodBytes = len * (LINE + 1);
+        uint8[] tiled = new uint8[periodBytes * REPEAT_TILES];
+        uint64 k = 0;
+        for (uint64 line = 0; line < len; line = line + 1) {
+            for (uint64 c = 0; c < LINE; c = c + 1) {
+                tiled[k] = alu[(line * LINE + c) % len];
+                k = k + 1;
+            }
+            tiled[k] = 10;
+            k = k + 1;
+        }
+        for (uint64 t = 1; t < REPEAT_TILES; t = t + 1) {
+            uint64 dst = t * periodBytes;
+            for (uint64 i = 0; i < periodBytes; i = i + 1) {
+                tiled[dst + i] = tiled[i];
+            }
+        }
+        uint64 periods = count / (len * LINE);
+        uint64 chunks = periods / REPEAT_TILES;
+        for (uint64 c = 0; c < chunks; c = c + 1) {
+            System.out.write(tiled);
+        }
+        uint64 remPeriods = periods - chunks * REPEAT_TILES;
+        if (remPeriods > 0) {
+            System.out.write(tiled, 0, remPeriods * periodBytes);
+        }
+        uint64 rest = count - periods * len * LINE;
+        uint64 bytes = rest + rest / LINE;
+        if (bytes > 0) {
+            System.out.write(tiled, 0, bytes);
+        }
+        if (rest % LINE != 0) {
+            System.out.print("\n");
+        }
+    }
+
+    /**
+     * Nucleotide selected for each generator output r: the first symbol whose cumulative
+     * probability exceeds r / IM (the last symbol if none does).
+     */
+    static uint8[] selectionTable(uint8[] symbols, fp64[] probabilities) {
+        uint8[] table = new uint8[(uint64) IM];
+        fp64 sum = probabilities[0];
+        uint64 j = 0;
+        for (uint64 i = 0; i < (uint64) IM; i = i + 1) {
+            fp64 r = (fp64) i / (fp64) IM;
+            while (j + 1 < symbols.length and r >= sum) {
+                j = j + 1;
+                sum = sum + probabilities[j];
+            }
+            table[i] = symbols[j];
+        }
+        return table;
+    }
+
+    /** The order of the output among the workers of one sequence: the next block to write. */
+    static final class Turn {
+        uint64 next;
+        Worker[] workers = new Worker[0];
+    }
+
+    /** One random sequence, written block by block by the worker threads. */
+    static final class Sequence {
+        final uint32 seed;          // generator state before the first nucleotide
+        final uint64 count;
+        final uint8[] table;        // nucleotide of each generator output
+        final Turn turn = new Turn();
+
+        Sequence(uint32 seed, uint64 count, uint8[] table) {
+            this.seed = seed;
+            this.count = count;
+            this.table = table;
+        }
+
+        uint64 blocks() {
+            return (count + BLOCK - 1) / BLOCK;
+        }
+    }
+
+    static final class Worker implements Runnable {
+        final Sequence sequence;
+        final uint64 first;
+        final uint64 stride;
+        final uint8[] buffer = new uint8[BLOCK_LINES * (LINE + 1)];
+        final Object signal = new Object();
+
+        Worker(Sequence sequence, uint64 first, uint64 stride) {
+            this.sequence = sequence;
+            this.first = first;
+            this.stride = stride;
+        }
+
+        public void run() {
+            for (uint64 l = 0; l < BLOCK_LINES; l = l + 1) {
+                buffer[l * (LINE + 1) + LINE] = 10;
+            }
+            try {
+                uint64 blocks = sequence.blocks();
+                for (uint64 b = first; b < blocks; b = b + stride) {
+                    uint64 start = b * BLOCK;
+                    uint64 n = sequence.count - start < BLOCK ? sequence.count - start : BLOCK;
+                    uint64 bytes = fill(jump(sequence.seed, start), n);
+                    Turn turn = sequence.turn;
+                    synchronized (signal) {
+                        while (turn.next != b) {
+                            signal.wait();
+                        }
+                    }
+                    // Only the worker of block b gets here while turn.next == b.
+                    System.out.write(buffer, 0, bytes);
+                    Worker following = turn.workers[(b + 1) % stride];
+                    synchronized (following.signal) {
+                        turn.next = b + 1;
+                        following.signal.notify();
+                    }
+                }
+            } catch (InterruptedException e) {
+                throw new IllegalStateException("interrupted");
+            }
+        }
+
+        /** Formats the n nucleotides that follow state s into the buffer; returns its bytes. */
+        uint64 fill(uint32 s, uint64 n) {
+            uint64 lines = n / LINE;
+            if (lines > BLOCK_LINES) {
+                return 0;
+            }
+            fillTable(buffer, s, lines, sequence.table);
+            uint64 bytes = lines * (LINE + 1);
+            uint64 rem = n - lines * LINE;
+            if (rem > 0) {
+                // Last block only: the final partial line, one step at a time.
+                uint32 t = jump(s, lines * LINE);
+                for (uint64 i = 0; i < rem; i = i + 1) {
+                    t = (t * IA + IC) % IM;
+                    buffer[bytes + i] = sequence.table[t];
+                }
+                buffer[bytes + rem] = 10;
+                bytes = bytes + rem + 1;
+            }
+            return bytes;
+        }
+
+
+        // Static, with the buffer and the table as locals whose lengths are checked first: the
+        // compiler then drops the bounds checks of the loop, as in the single-threaded program.
+        static void fillTable(uint8[] buffer, uint32 s, uint64 lines, uint8[] table) {
+            if (table.length < (uint64) IM or lines == 0 or lines > BLOCK_LINES) {
+                return;
+            }
+            if (buffer.length < BLOCK_LINES * (LINE + 1)) {
+                return;
+            }
+            uint32 s11 = s;
+            uint32 s10 = prevSeed(s11);
+            uint32 s9 = prevSeed(s10);
+            uint32 s8 = prevSeed(s9);
+            uint32 s7 = prevSeed(s8);
+            uint32 s6 = prevSeed(s7);
+            uint32 s5 = prevSeed(s6);
+            uint32 s4 = prevSeed(s5);
+            uint32 s3 = prevSeed(s4);
+            uint32 s2 = prevSeed(s3);
+            uint32 s1 = prevSeed(s2);
+            uint32 s0 = prevSeed(s1);
+            for (uint64 l = 0; l < lines; l = l + 1) {
+                uint64 base = l * (LINE + 1);
+                for (uint64 k = 0; k < 5; k = k + 1) {
+                    uint64 p = base + k * 12;
+                    s0 = (s0 * A12 + C12) % IM;
+                    s1 = (s1 * A12 + C12) % IM;
+                    s2 = (s2 * A12 + C12) % IM;
+                    s3 = (s3 * A12 + C12) % IM;
+                    s4 = (s4 * A12 + C12) % IM;
+                    s5 = (s5 * A12 + C12) % IM;
+                    s6 = (s6 * A12 + C12) % IM;
+                    s7 = (s7 * A12 + C12) % IM;
+                    s8 = (s8 * A12 + C12) % IM;
+                    s9 = (s9 * A12 + C12) % IM;
+                    s10 = (s10 * A12 + C12) % IM;
+                    s11 = (s11 * A12 + C12) % IM;
+                    buffer[p] = table[s0];
+                    buffer[p + 1] = table[s1];
+                    buffer[p + 2] = table[s2];
+                    buffer[p + 3] = table[s3];
+                    buffer[p + 4] = table[s4];
+                    buffer[p + 5] = table[s5];
+                    buffer[p + 6] = table[s6];
+                    buffer[p + 7] = table[s7];
+                    buffer[p + 8] = table[s8];
+                    buffer[p + 9] = table[s9];
+                    buffer[p + 10] = table[s10];
+                    buffer[p + 11] = table[s11];
+                }
+            }
+        }
+
+    }
+
+    /** Writes one random sequence with the given number of worker threads. */
+    static void random(String header, Sequence sequence, uint64 threads) throws InterruptedException {
+        System.out.print(header);
+        uint64 blocks = sequence.blocks();
+        uint64 n = threads < blocks ? threads : blocks;
+        if (n == 0) {
+            return;
+        }
+        Worker[] workers = new Worker[n];
+        for (uint64 t = 0; t < n; t = t + 1) {
+            workers[t] = new Worker(sequence, t, n);
+        }
+        sequence.turn.workers = workers;
+        Thread[] running = new Thread[n];
+        for (uint64 t = 0; t < n; t = t + 1) {
+            running[t] = new Thread(workers[t]);
+            running[t].start();
+        }
+        for (uint64 t = 0; t < n; t = t + 1) {
+            running[t].join();
+        }
+    }
+
+    /** BENCH_CPU when it holds a positive number, else the logical processors available to the process
+     * (its affinity mask included). */
+    static uint64 processors() {
+        String value = System.getenv("BENCH_CPU");
+        if (value != None and (not value.isEmpty())) {
+            try {
+                int64 n = Numbers.parseInt64(value);
+                if (n > 0) {
+                    return (uint64) n;
+                }
+            } catch (NumberFormatException e) {
+            }
+        }
+        return (uint64) Runtime.getRuntime().availableProcessors();
+    }
+
+    public static void main(String[] args) throws InterruptedException {
+        uint64 n = args.length > 0 ? (uint64) Numbers.parseInt64(args[0]) : 25000000;
+        uint64 threads = processors();
+        repeat(">ONE Homo sapiens alu\n", n * 2);
+        uint8[] iub = selectionTable("acgtBDHKMNRSVWY".toUtf8(),
+            [0.27, 0.12, 0.12, 0.27, 0.02, 0.02, 0.02, 0.02, 0.02, 0.02, 0.02, 0.02, 0.02, 0.02, 0.02]);
+        uint32 seed = 42;
+        random(">TWO IUB ambiguity codes\n", new Sequence(seed, n * 3, iub), threads);
+        seed = jump(seed, n * 3);
+        uint8[] homo = selectionTable("acgt".toUtf8(), [0.3029549426680, 0.1979883004921, 0.1975473066391, 0.3015094502008]);
+        random(">THREE Homo sapiens frequency\n", new Sequence(seed, n * 5, homo), threads);
+        System.out.flush();
+    }
+}
