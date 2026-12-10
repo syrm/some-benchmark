@@ -1,0 +1,166 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Benchmarks par langage</title>
+<meta name="claude:search" content="Tableau de résultats de benchmarks (Benchmarks Game et autres) comparant Tenor, C, Rust, Zig, Nim, Go, Java, C# et Python. Une ligne par benchmark, une colonne par langage, chaque cellule colorée selon son rang (1er, 2e, 3e, dernier). On bascule entre multi-thread et mono-thread, temps réel, temps CPU ou mémoire, et on déplie une ligne pour voir chaque programme.">
+<style>
+/* VOICE work: a results sheet read by people who benchmark compilers
+   IDEA the ranked results grid of a timing sheet, like the one the user showed
+   PICTURE the grid itself, ranks as coloured chips, with a podium tally per language above
+   COLOUR white or near-black ground, ink, rank green / blue / orange / red
+   TYPE system sans (Inter if installed), tabular figures in the grid; no external resource, the page is one file
+   LAYOUT title and run facts on top, controls and podium tally, then the full-width grid */
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#10151c);--ink:light-dark(#111827,#e5e9ef);--mute:light-dark(#5b6472,#9aa4b2);--line:light-dark(#e3e6ea,#26303b);--soft:light-dark(#f4f6f8,#18202a);--r1:#0e8f68;--r2:#2563eb;--r3:#ea6a10;--rl:#dc2650}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Inter,system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;overflow-x:clip}
+.band{padding:clamp(24px,4vw,48px) max(4vw,16px);max-width:1240px;margin:0 auto}
+h1{font-size:clamp(28px,4vw,42px);line-height:1.08;letter-spacing:-.02em;margin:0 0 10px;text-wrap:balance;font-weight:700}
+.facts{color:var(--mute);margin:0;font-size:15px}
+.top{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:24px 40px;margin-top:28px;align-items:start}
+.ctl{display:grid;gap:14px}
+.seg{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.seg span{font-size:14px;color:var(--mute);width:7.5em}
+.seg button{font:inherit;font-size:15px;min-height:44px;padding:0 16px;border-radius:8px;border:1px solid var(--line);background:var(--bg);color:var(--ink);cursor:pointer}
+.seg button[aria-pressed=true]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+.seg button:focus-visible,tr.row:focus-visible{outline:2px solid var(--r2);outline-offset:2px}
+.legend{display:flex;flex-wrap:wrap;gap:8px;align-items:center;font-size:14px;color:var(--mute)}
+.chip{display:inline-block;color:#fff;font-weight:600;border-radius:5px;padding:3px 10px;font-variant-numeric:tabular-nums}
+.c1{background:var(--r1)}.c2{background:var(--r2)}.c3{background:var(--r3)}.cl{background:var(--rl)}
+.pod h2,.grid h2{font-size:17px;margin:0 0 10px}
+.pod .r{display:grid;grid-template-columns:4.5em minmax(0,1fr) 5.5em;gap:10px;align-items:center;font-size:14px;padding:3px 0}
+.pod .bar{display:flex;height:16px;border-radius:3px;overflow:hidden;background:var(--soft)}
+.pod .bar i{display:block;height:100%}
+.pod .n{color:var(--mute);font-variant-numeric:tabular-nums;white-space:nowrap}
+.grid{margin-top:32px}
+.scroll{overflow-x:auto;border:1px solid var(--line);border-radius:10px}
+table{border-collapse:collapse;width:100%;font-variant-numeric:tabular-nums}
+th{font-size:13px;font-weight:600;color:var(--mute);text-align:right;padding:12px 10px;border-bottom:1px solid var(--line);white-space:nowrap}
+th:first-child,td:first-child{text-align:left}
+td{padding:7px 10px;border-bottom:1px solid var(--line);text-align:right;white-space:nowrap}
+tr.row{cursor:pointer}
+tr.row:hover td{background:var(--soft)}
+td b{font-weight:600}
+td small{display:block;color:var(--mute);font-size:13px;font-weight:400}
+td .chip{min-width:4.2em;text-align:right}
+td .plain{display:inline-block;padding:3px 10px}
+.dash{color:var(--mute)}
+tr.det td{background:var(--soft);padding:12px 16px;white-space:normal}
+.det table{width:auto}
+.det td,.det th{border:0;padding:3px 14px 3px 0;background:none}
+.note{color:var(--mute);font-size:14px;margin:18px 0 0;max-width:80ch}
+@media(max-width:760px){.top{grid-template-columns:minmax(0,1fr)}.seg span{width:100%}}
+@media(max-width:600px){table{font-size:13px}th,td{padding:6px 5px}td .chip{min-width:0;padding:2px 6px}}
+</style>
+</head>
+<body>
+<header class="band">
+  <h1 id="title">Résultats des benchmarks</h1>
+  <p class="facts" id="facts"></p>
+  <div class="top">
+    <div class="ctl">
+      <div class="seg" id="tbl"><span>Tableau</span><button data-v="multi" aria-pressed="true">Multi-thread</button><button data-v="single" aria-pressed="false">Mono-thread</button></div>
+      <div class="seg" id="met"><span>Mesure</span><button data-v="wall" aria-pressed="true">Temps réel</button><button data-v="cpu" aria-pressed="false">Temps CPU</button><button data-v="mem" aria-pressed="false">Mémoire</button></div>
+      <div class="legend"><span class="chip c1">1er</span><span class="chip c2">2e</span><span class="chip c3">3e</span><span class="chip cl">dernier</span> classés dans chaque ligne</div>
+    </div>
+    <div class="pod"><h2 id="podh">Places sur le podium</h2><div id="pod"></div></div>
+  </div>
+</header>
+<main class="band" style="padding-top:0">
+  <section class="grid">
+    <h2 id="gridh"></h2>
+    <div class="scroll"><table id="t"></table></div>
+    <p class="note">Chaque cellule montre le meilleur programme du langage (survolez-la pour son nom, cliquez une ligne pour voir tous les programmes). Les valeurs sont comparées arrondies : des valeurs égales partagent le même rang. « &gt; 5 s » : tous les programmes du langage ont échoué ou dépassé la limite et ont été écartés. * : certaines exécutions mesurées de ce programme ont échoué, la médiane porte sur les réussies. « — » : aucun programme. Le tableau mono-thread ne contient que les versions réellement mono-thread, à une taille plus petite.</p>
+  </section>
+</main>
+<script type="application/json" id="data">{"cpu":"8","model":"AMD Ryzen 9 3900X 12-Core Processor","date":"2026-12-10","maxTime":5,"langs":[["tenor","Tenor"],["c","C"],["rust","Rust"],["zig","Zig"],["nim","Nim"],["go","Go"],["java","Java"],["csharp","C#"],["python","Python"]],"tables":{"multi":[{"algo":"fannkuchredux","size":"args: 12","programs":[{"name":"c-5","lang":"c","wall":3.568882685,"cpu":21.816658,"mem":5.16796875,"runs":7,"failed":0},{"name":"c-6","lang":"c","wall":0.896668774,"cpu":6.992695,"mem":3.46484375,"runs":7,"failed":0},{"name":"go-3","lang":"go","wall":3.0045107,"cpu":22.966697,"mem":7.58203125,"runs":7,"failed":0},{"name":"java-1","lang":"java","wall":3.711631704,"cpu":28.480093,"mem":58.4140625,"runs":7,"failed":0},{"name":"nim-1","lang":"nim","wall":0.9258743380000001,"cpu":7.293597999999999,"mem":3.46484375,"runs":7,"failed":0},{"name":"rust-4","lang":"rust","wall":2.602113412,"cpu":19.933523,"mem":3.46484375,"runs":7,"failed":0},{"name":"rust-6","lang":"rust","wall":1.722980347,"cpu":13.263957,"mem":3.46484375,"runs":7,"failed":0},{"name":"tenor","lang":"tenor","wall":0.752995356,"cpu":5.915175,"mem":3.46484375,"runs":7,"failed":0},{"name":"tenor-scalar","lang":"tenor","wall":2.810520518,"cpu":22.119804000000002,"mem":3.46484375,"runs":7,"failed":0},{"name":"zig-2m","lang":"zig","wall":3.300812238,"cpu":25.612197000000002,"mem":4.35546875,"runs":7,"failed":0}],"slow":[{"name":"python-4","lang":"python"}]},{"algo":"nbody","size":"args: 2500000","programs":[{"name":"c-6","lang":"c","wall":0.152218718,"cpu":0.15021299999999999,"mem":3.4921875,"runs":7,"failed":0},{"name":"c-9","lang":"c","wall":0.06610747,"cpu":0.06542300000000001,"mem":3.4921875,"runs":7,"failed":0},{"name":"c-single","lang":"c","wall":0.15221477800000002,"cpu":0.15090599999999998,"mem":3.4921875,"runs":7,"failed":0},{"name":"go-3","lang":"go","wall":0.165826931,"cpu":0.164542,"mem":3.58984375,"runs":7,"failed":0},{"name":"java-4","lang":"java","wall":0.267650958,"cpu":0.31962799999999997,"mem":59.82421875,"runs":7,"failed":0},{"name":"nim-1","lang":"nim","wall":0.151013693,"cpu":0.149298,"mem":3.4921875,"runs":7,"failed":0},{"name":"nim-2","lang":"nim","wall":0.071866359,"cpu":0.070835,"mem":3.4921875,"runs":7,"failed":0},{"name":"rust-3","lang":"rust","wall":0.10783655900000001,"cpu":0.10614799999999999,"mem":3.4921875,"runs":7,"failed":0},{"name":"rust-9","lang":"rust","wall":0.067043852,"cpu":0.066104,"mem":3.4921875,"runs":7,"failed":0},{"name":"tenor","lang":"tenor","wall":0.07450050000000001,"cpu":0.07357599999999999,"mem":3.4921875,"runs":7,"failed":0},{"name":"zig-3","lang":"zig","wall":0.08379135,"cpu":0.082886,"mem":3.4921875,"runs":7,"failed":0}],"slow":[{"name":"python-1","lang":"python"}]},{"algo":"mandelbrot","size":"args: 16000","programs":[{"name":"c-9","lang":"c","wall":0.9674825770000001,"cpu":7.5551770000000005,"mem":32.875,"runs":7,"failed":0},{"name":"go-4","lang":"go","wall":1.013723709,"cpu":7.94405,"mem":38.7578125,"runs":7,"failed":0},{"name":"java-2","lang":"java","wall":1.177265743,"cpu":8.945423,"mem":96.40625,"runs":7,"failed":0},{"name":"nim-1","lang":"nim","wall":0.635895537,"cpu":5.008164,"mem":33.32421875,"runs":7,"failed":0},{"name":"nim-2","lang":"nim","wall":0.23748674600000003,"cpu":1.866784,"mem":33.625,"runs":7,"failed":0},{"name":"rust-4","lang":"rust","wall":0.268600638,"cpu":2.09639,"mem":33.01953125,"runs":7,"failed":0},{"name":"tenor","lang":"tenor","wall":0.230259451,"cpu":1.808053,"mem":33.72265625,"runs":7,"failed":0},{"name":"tenor-c9","lang":"tenor","wall":0.310499219,"cpu":2.4431019999999997,"mem":33.54296875,"runs":7,"failed":0}],"slow":[{"name":"python-7","lang":"python"}]},{"algo":"fasta","size":"args: 100000000","programs":[{"name":"go-2","lang":"go","wall":4.217756553,"cpu":11.777173,"mem":15.4453125,"runs":7,"failed":0},{"name":"java-6","lang":"java","wall":3.17636423,"cpu":10.572402,"mem":59.72265625,"runs":7,"failed":0},{"name":"nim-1","lang":"nim","wall":2.537901719,"cpu":3.277309,"mem":3.58984375,"runs":7,"failed":0},{"name":"rust-7","lang":"rust","wall":2.436881937,"cpu":4.638751999999999,"mem":3.58984375,"runs":7,"failed":0},{"name":"rust-9","lang":"rust","wall":4.090517344,"cpu":13.707912,"mem":4.3515625,"runs":7,"failed":0},{"name":"rust-jump","lang":"rust","wall":0.104060277,"cpu":0.461288,"mem":9.95703125,"runs":7,"failed":0},{"name":"tenor-threads","lang":"tenor","wall":3.996195037,"cpu":12.469192000000001,"mem":5.56640625,"runs":7,"failed":0},{"name":"tenor-threads-jump","lang":"tenor","wall":0.11389069900000001,"cpu":0.506398,"mem":18.6953125,"runs":7,"failed":0}],"slow":[{"name":"python-5","lang":"python"}]},{"algo":"knucleotide","size":"stdin: fasta 2500000","programs":[{"name":"c-1","lang":"c","wall":0.20105557200000002,"cpu":1.377656,"mem":24.85546875,"runs":7,"failed":0},{"name":"go-7","lang":"go","wall":0.25524744,"cpu":1.3885889999999999,"mem":42.44140625,"runs":7,"failed":0},{"name":"java-1","lang":"java","wall":0.357877995,"cpu":1.593567,"mem":124.3671875,"runs":7,"failed":0},{"name":"nim-1","lang":"nim","wall":0.16830965,"cpu":0.36690399999999995,"mem":55.7890625,"runs":7,"failed":0},{"name":"python-3","lang":"python","wall":1.66916741,"cpu":11.943296,"mem":54.98046875,"runs":7,"failed":0},{"name":"rust-7","lang":"rust","wall":0.113195742,"cpu":0.372229,"mem":24.2265625,"runs":7,"failed":0},{"name":"tenor","lang":"tenor","wall":0.066561595,"cpu":0.306009,"mem":36.44921875,"runs":7,"failed":0},{"name":"zig-1m","lang":"zig","wall":0.15492430100000001,"cpu":0.7635339999999999,"mem":131.8671875,"runs":7,"failed":0}],"slow":[]},{"algo":"revcomp","size":"stdin: fasta 25000000","programs":[{"name":"c-7","lang":"c","wall":0.074134357,"cpu":0.110348,"mem":127.3125,"runs":7,"failed":0},{"name":"c-9","lang":"c","wall":0.07889731300000001,"cpu":0.132009,"mem":128.1640625,"runs":7,"failed":0},{"name":"go-6","lang":"go","wall":0.170401926,"cpu":0.293541,"mem":141.93359375,"runs":7,"failed":0},{"name":"java-6","lang":"java","wall":0.41995038700000004,"cpu":0.52847,"mem":539.796875,"runs":7,"failed":0},{"name":"nim-1","lang":"nim","wall":0.08885696100000001,"cpu":0.126269,"mem":256.89453125,"runs":7,"failed":0},{"name":"python-5","lang":"python","wall":0.7019010640000001,"cpu":0.9975229999999999,"mem":377.83984375,"runs":7,"failed":0},{"name":"rust-1","lang":"rust","wall":0.069750833,"cpu":0.131407,"mem":124.4375,"runs":7,"failed":0},{"name":"rust-2","lang":"rust","wall":0.10876890900000001,"cpu":0.209725,"mem":248.4296875,"runs":7,"failed":0},{"name":"tenor","lang":"tenor","wall":0.126867736,"cpu":0.44776,"mem":328.5859375,"runs":7,"failed":0},{"name":"zig-1","lang":"zig","wall":0.111241479,"cpu":0.237197,"mem":248.41796875,"runs":7,"failed":0}],"slow":[]},{"algo":"binarytrees","size":"args: 19","programs":[{"name":"c-2","lang":"c","wall":0.11025361600000001,"cpu":0.6632709999999999,"mem":47.8046875,"runs":7,"failed":0},{"name":"go-2","lang":"go","wall":0.8990683110000001,"cpu":5.101323,"mem":153.703125,"runs":7,"failed":0},{"name":"java-7","lang":"java","wall":0.305176198,"cpu":1.447883,"mem":1361.375,"runs":7,"failed":0},{"name":"nim-1","lang":"nim","wall":0.27082991300000003,"cpu":1.517063,"mem":184.28515625,"runs":7,"failed":0},{"name":"python-4","lang":"python","wall":2.638060459,"cpu":15.39233,"mem":83.3125,"runs":7,"failed":0},{"name":"rust-5","lang":"rust","wall":0.096667866,"cpu":0.5498230000000001,"mem":66.4765625,"runs":7,"failed":0},{"name":"tenor","lang":"tenor","wall":0.121470354,"cpu":0.7478699999999999,"mem":136.48046875,"runs":7,"failed":0},{"name":"tenor-gc","lang":"tenor","wall":1.100596685,"cpu":7.580223,"mem":77.74609375,"runs":7,"failed":0}],"slow":[]},{"algo":"pidigits","size":"args: 5000","programs":[{"name":"c-2","lang":"c","wall":0.09377874,"cpu":0.092913,"mem":3.43359375,"runs":7,"failed":0},{"name":"go-4","lang":"go","wall":0.11524974600000001,"cpu":0.11547999999999999,"mem":8.15234375,"runs":7,"failed":0},{"name":"java-1","lang":"java","wall":1.254709429,"cpu":1.8063300000000002,"mem":822.7265625,"runs":7,"failed":0},{"name":"nim-1","lang":"nim","wall":0.093868011,"cpu":0.092758,"mem":3.43359375,"runs":7,"failed":0},{"name":"python-3","lang":"python","wall":0.27751891500000003,"cpu":0.275373,"mem":17.9375,"runs":7,"failed":0},{"name":"rust-4","lang":"rust","wall":0.097988711,"cpu":0.09683,"mem":3.43359375,"runs":7,"failed":0},{"name":"tenor","lang":"tenor","wall":0.077126471,"cpu":0.076254,"mem":3.45703125,"runs":7,"failed":0},{"name":"zig-1","lang":"zig","wall":0.541817242,"cpu":0.536134,"mem":3.43359375,"runs":7,"failed":0}],"slow":[]},{"algo":"regexredux","size":"stdin: fasta 1000000","programs":[{"name":"c-5","lang":"c","wall":0.12560553100000002,"cpu":0.548666,"mem":35.22265625,"runs":7,"failed":0},{"name":"go-5","lang":"go","wall":0.358683654,"cpu":0.671364,"mem":71.453125,"runs":7,"failed":0},{"name":"java-3","lang":"java","wall":0.8988377580000001,"cpu":3.3860520000000003,"mem":279.10546875,"runs":7,"failed":0},{"name":"nim-1","lang":"nim","wall":0.12368983700000001,"cpu":0.458572,"mem":78.8046875,"runs":7,"failed":0},{"name":"python-2","lang":"python","wall":0.235182899,"cpu":0.59267,"mem":53.02734375,"runs":7,"failed":0},{"name":"rust-6","lang":"rust","wall":0.172646873,"cpu":0.197178,"mem":34.19140625,"runs":7,"failed":0},{"name":"tenor","lang":"tenor","wall":0.072988862,"cpu":0.16622599999999998,"mem":101.16796875,"runs":7,"failed":0},{"name":"tenor-dfa","lang":"tenor","wall":0.316112526,"cpu":1.009307,"mem":83.0625,"runs":7,"failed":0},{"name":"zig-1","lang":"zig","wall":0.11121414900000001,"cpu":0.438737,"mem":44.52734375,"runs":7,"failed":0}],"slow":[]},{"algo":"virtualthreads","size":"args: 100000","programs":[{"name":"go-1","lang":"go","wall":0.42331856700000003,"cpu":1.892426,"mem":207.96484375,"runs":7,"failed":0},{"name":"java-1","lang":"java","wall":0.350809321,"cpu":2.074337,"mem":269.36328125,"runs":7,"failed":0},{"name":"nim-1","lang":"nim","wall":0.343848888,"cpu":0.33864999999999995,"mem":80.62109375,"runs":7,"failed":0},{"name":"python-1","lang":"python","wall":2.750712898,"cpu":2.7096620000000002,"mem":185.21484375,"runs":7,"failed":0},{"name":"rust-1","lang":"rust","wall":0.08968468800000001,"cpu":0.346403,"mem":39.85546875,"runs":7,"failed":0},{"name":"tenor","lang":"tenor","wall":0.461241606,"cpu":2.2202,"mem":710.71875,"runs":7,"failed":0}],"slow":[]},{"algo":"threadring","size":"args: 1000000","programs":[{"name":"go-1","lang":"go","wall":0.193446941,"cpu":0.22564099999999998,"mem":7.6015625,"runs":7,"failed":0},{"name":"java-1","lang":"java","wall":1.31507738,"cpu":3.801271,"mem":82.12890625,"runs":7,"failed":0},{"name":"nim-1","lang":"nim","wall":0.46178454700000005,"cpu":0.45719099999999996,"mem":3.60546875,"runs":7,"failed":0},{"name":"python-1","lang":"python","wall":3.7320450320000003,"cpu":3.693505,"mem":24.68359375,"runs":7,"failed":0},{"name":"rust-1","lang":"rust","wall":0.21056110600000003,"cpu":0.293911,"mem":3.60546875,"runs":7,"failed":0},{"name":"tenor","lang":"tenor","wall":0.113970261,"cpu":0.121092,"mem":275.86328125,"runs":7,"failed":0}],"slow":[]},{"algo":"jsonparse","size":"args: 25000","programs":[{"name":"c-1","lang":"c","wall":0.08048450800000001,"cpu":0.078706,"mem":28.12109375,"runs":7,"failed":0},{"name":"go-1","lang":"go","wall":2.158469873,"cpu":2.409318,"mem":100.34375,"runs":7,"failed":0},{"name":"nim-1","lang":"nim","wall":1.068000388,"cpu":1.056645,"mem":163.30859375,"runs":7,"failed":0},{"name":"python-1","lang":"python","wall":1.861281804,"cpu":1.8408689999999999,"mem":53.57421875,"runs":7,"failed":0},{"name":"rust-1","lang":"rust","wall":0.889884907,"cpu":0.877428,"mem":92.3125,"runs":7,"failed":0},{"name":"rust-2","lang":"rust","wall":0.13710571300000002,"cpu":0.135235,"mem":80.4765625,"runs":7,"failed":0},{"name":"tenor","lang":"tenor","wall":0.09166676600000001,"cpu":0.090667,"mem":33.8359375,"runs":7,"failed":0}],"slow":[]},{"algo":"jsonserialize","size":"args: 25000","programs":[{"name":"c-1","lang":"c","wall":0.145428768,"cpu":0.142396,"mem":28.81640625,"runs":7,"failed":0},{"name":"go-1","lang":"go","wall":0.781626663,"cpu":1.069223,"mem":96.8984375,"runs":7,"failed":0},{"name":"nim-1","lang":"nim","wall":0.734007869,"cpu":0.726414,"mem":95.0859375,"runs":7,"failed":0},{"name":"python-1","lang":"python","wall":2.042551111,"cpu":2.016609,"mem":57.90234375,"runs":7,"failed":0},{"name":"rust-1","lang":"rust","wall":0.806085512,"cpu":0.7952589999999999,"mem":106.33203125,"runs":7,"failed":0},{"name":"rust-2","lang":"rust","wall":0.255282471,"cpu":0.25187899999999996,"mem":86.3671875,"runs":7,"failed":0},{"name":"tenor","lang":"tenor","wall":0.09080389500000001,"cpu":0.089206,"mem":25.75,"runs":7,"failed":0}],"slow":[]},{"algo":"bignums","size":"args: none","programs":[{"name":"nim-1","lang":"nim","wall":0.021177033,"cpu":0.020835999999999997,"mem":3.62109375,"runs":7,"failed":0},{"name":"tenor","lang":"tenor","wall":0.024083739,"cpu":0.023689999999999996,"mem":3.62109375,"runs":7,"failed":0}],"slow":[]},{"algo":"spectralnorm","size":"args: 5500","programs":[{"name":"c-3","lang":"c","wall":0.206445027,"cpu":1.58534,"mem":5.3125,"runs":7,"failed":0},{"name":"c-6","lang":"c","wall":0.141498031,"cpu":1.081193,"mem":5.125,"runs":7,"failed":0},{"name":"go-4","lang":"go","wall":0.28098922600000004,"cpu":1.53276,"mem":7.69921875,"runs":7,"failed":0},{"name":"java-3","lang":"java","wall":0.43368946100000005,"cpu":2.442046,"mem":59.0625,"runs":7,"failed":0},{"name":"nim-1","lang":"nim","wall":0.253344267,"cpu":1.494865,"mem":3.62109375,"runs":7,"failed":0},{"name":"nim-2","lang":"nim","wall":0.17933848200000002,"cpu":1.0333649999999999,"mem":3.62109375,"runs":7,"failed":0},{"name":"rust-4","lang":"rust","wall":0.175373295,"cpu":1.207549,"mem":3.62109375,"runs":7,"failed":0},{"name":"rust-6","lang":"rust","wall":0.144956562,"cpu":0.951464,"mem":3.62109375,"runs":7,"failed":0},{"name":"tenor","lang":"tenor","wall":0.11405243200000001,"cpu":0.8942089999999999,"mem":3.62109375,"runs":7,"failed":0},{"name":"zig-2m","lang":"zig","wall":0.104192715,"cpu":0.506248,"mem":4.37890625,"runs":7,"failed":0}],"slow":[{"name":"python-4","lang":"python"}]},{"algo":"zstd","size":"args: 2 1","programs":[{"name":"c","lang":"c","wall":0.109191139,"cpu":0.107776,"mem":10.19140625,"runs":7,"failed":0},{"name":"java","lang":"java","wall":0.5409149400000001,"cpu":1.209578,"mem":122.09375,"runs":7,"failed":0},{"name":"nim-1","lang":"nim","wall":0.107769661,"cpu":0.10556,"mem":11.7734375,"runs":7,"failed":0},{"name":"python-bench","lang":"python","wall":1.335154087,"cpu":1.321833,"mem":32.62890625,"runs":7,"failed":0},{"name":"rust","lang":"rust","wall":0.106394203,"cpu":0.105319,"mem":10.27734375,"runs":7,"failed":0},{"name":"tenor","lang":"tenor","wall":0.13170847600000002,"cpu":0.129274,"mem":10.6640625,"runs":7,"failed":0},{"name":"zig-1","lang":"zig","wall":0.105638914,"cpu":0.10400999999999999,"mem":10.3984375,"runs":7,"failed":0}],"slow":[]}],"single":[{"algo":"fannkuchredux","size":"args: 10","programs":[{"name":"c-single","lang":"c","wall":0.20922263600000002,"cpu":0.205196,"mem":3.43359375,"runs":7,"failed":0},{"name":"tenor-single","lang":"tenor","wall":0.25317011700000003,"cpu":0.250666,"mem":3.43359375,"runs":7,"failed":0}],"slow":[]},{"algo":"mandelbrot","size":"args: 4000","programs":[{"name":"zig-1","lang":"zig","wall":0.134352095,"cpu":0.131479,"mem":3.5546875,"runs":7,"failed":0}],"slow":[]},{"algo":"fasta","size":"args: 25000000","programs":[{"name":"c-3","lang":"c","wall":0.592629438,"cpu":0.585784,"mem":3.4921875,"runs":7,"failed":0},{"name":"tenor","lang":"tenor","wall":0.12048220400000001,"cpu":0.11878599999999999,"mem":3.4921875,"runs":7,"failed":0},{"name":"zig-1","lang":"zig","wall":1.270082662,"cpu":1.2571400000000001,"mem":3.4921875,"runs":7,"failed":0}],"slow":[]},{"algo":"binarytrees","size":"args: 17","programs":[{"name":"c-pool-single","lang":"c","wall":0.093535008,"cpu":0.092402,"mem":10.36328125,"runs":7,"failed":0},{"name":"c-single","lang":"c","wall":0.629708775,"cpu":0.62004,"mem":18.453125,"runs":7,"failed":0},{"name":"tenor-layout","lang":"tenor","wall":0.132646552,"cpu":0.131294,"mem":8.86328125,"runs":7,"failed":0},{"name":"tenor-regions","lang":"tenor","wall":0.156709771,"cpu":0.155079,"mem":17.34375,"runs":7,"failed":0},{"name":"tenor-single","lang":"tenor","wall":0.532619784,"cpu":0.525732,"mem":10.7734375,"runs":7,"failed":0},{"name":"zig-1","lang":"zig","wall":0.937864981,"cpu":0.924978,"mem":25.86328125,"runs":7,"failed":0}],"slow":[]},{"algo":"spectralnorm","size":"args: 2000","programs":[{"name":"c-single","lang":"c","wall":0.197998096,"cpu":0.195071,"mem":3.6171875,"runs":7,"failed":0},{"name":"tenor-single","lang":"tenor","wall":0.20079096800000001,"cpu":0.19885299999999997,"mem":3.6171875,"runs":7,"failed":0}],"slow":[]}]}}</script>
+<script>
+{
+const D = JSON.parse(document.getElementById('data').textContent);
+const LANGS = D.langs;
+const METRIC = {wall: {h: 'Temps réel (secondes, médiane, plus bas = mieux)', fmt: v => v.toFixed(v < 10 ? 3 : 2), unit: 's'},
+                cpu: {h: 'Temps CPU (secondes, médiane, plus bas = mieux)', fmt: v => v.toFixed(v < 10 ? 3 : 2), unit: 's'},
+                mem: {h: 'Mémoire résidente maximale (Mio, médiane, plus bas = mieux)', fmt: v => v < 10 ? v.toFixed(1) : v.toFixed(0), unit: 'Mio'}};
+const esc = s => String(s).replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
+let state = {tbl: 'multi', met: 'wall', open: new Set()};
+try { Object.assign(state, JSON.parse(localStorage.getItem('bench-report') || '{}'), {open: new Set()}); } catch (e) {}
+
+// Best program per language in a row, and its rank: competition ranking on the shown values.
+function rank(row, met) {
+  const m = METRIC[met], cells = {};
+  for (const p of row.programs) {
+    const v = p[met];
+    if (!cells[p.lang] || v < cells[p.lang].v) cells[p.lang] = {v, p, shown: +m.fmt(v)};
+  }
+  for (const s of row.slow) if (!cells[s.lang]) cells[s.lang] = {slow: true, shown: Infinity, names: []};
+  for (const s of row.slow) if (cells[s.lang].slow) cells[s.lang].names.push(s.name);
+  const vals = Object.values(cells).map(c => c.shown);
+  const max = Math.max(...vals);
+  for (const c of Object.values(cells)) {
+    c.rank = 1 + vals.filter(v => v < c.shown).length;
+    c.cls = c.rank === 1 ? 'c1' : c.shown === max && vals.length > 1 ? 'cl' : c.rank === 2 ? 'c2' : c.rank === 3 ? 'c3' : '';
+  }
+  return cells;
+}
+
+function render() {
+  const rows = D.tables[state.tbl], m = METRIC[state.met];
+  const ranked = rows.map(r => rank(r, state.met));
+  const langs = LANGS.filter(([l]) => ranked.some(c => c[l]));
+  const tally = Object.fromEntries(langs.map(([l]) => [l, {c1: 0, c2: 0, c3: 0}]));
+  ranked.forEach(c => langs.forEach(([l]) => { const x = c[l]; if (x && x.rank <= 3 && !x.slow) tally[l]['c' + x.rank]++; }));
+  const wins = langs.map(([l, n]) => [n, tally[l].c1]).sort((a, b) => b[1] - a[1]);
+  const label = state.tbl === 'multi' ? 'multi-thread' : 'mono-thread';
+  document.getElementById('title').textContent = rows.length
+    ? `${wins[0][0]} arrive premier sur ${wins[0][1]} des ${rows.length} benchmarks ${label}` + (state.met === 'wall' ? '' : state.met === 'cpu' ? ' en temps CPU' : ' en mémoire')
+    : 'Aucun résultat ' + label;
+  document.getElementById('gridh').textContent = m.h;
+  document.getElementById('podh').textContent = `Places sur le podium, ${rows.length} benchmarks ${label}`;
+  const order = langs.slice().sort((a, b) => { const x = tally[a[0]], y = tally[b[0]]; return y.c1 - x.c1 || y.c2 - x.c2 || y.c3 - x.c3; });
+  document.getElementById('pod').innerHTML = order.map(([l, n]) => {
+    const t = tally[l], w = k => (100 * t[k] / Math.max(rows.length, 1)).toFixed(2) + '%';
+    return `<div class="r"><span>${esc(n)}</span><div class="bar"><i class="c1" style="width:${w('c1')}"></i><i class="c2" style="width:${w('c2')}"></i><i class="c3" style="width:${w('c3')}"></i></div><span class="n">${t.c1} · ${t.c2} · ${t.c3}</span></div>`;
+  }).join('');
+  const head = `<thead><tr><th>Benchmark</th>${langs.map(([, n]) => `<th>${esc(n)}</th>`).join('')}</tr></thead>`;
+  const body = rows.map((r, i) => {
+    const c = ranked[i];
+    const tds = langs.map(([l]) => {
+      const x = c[l];
+      if (!x) return '<td><span class="dash">—</span></td>';
+      if (x.slow) return `<td title="${esc(x.names.join(', '))} : écarté (échec ou plus de ${D.maxTime} s)"><span class="chip ${x.cls}">&gt; ${D.maxTime} s</span></td>`;
+      const p = x.p, tip = `${p.name} · ${p.wall.toFixed(3)} s réel · ${p.cpu.toFixed(3)} s CPU · ${p.mem.toFixed(1)} Mio` + (p.failed ? ` · ${p.failed}/${p.runs} exécutions en échec` : '');
+      return `<td title="${esc(tip)}"><span class="${x.cls ? 'chip ' + x.cls : 'plain'}">${m.fmt(x.v)}${p.failed ? ' *' : ''}</span></td>`;
+    }).join('');
+    const key = state.tbl + r.algo, open = state.open.has(key);
+    let det = '';
+    if (open) {
+      const ps = r.programs.slice().sort((a, b) => a[state.met] - b[state.met]);
+      det = `<tr class="det"><td colspan="${langs.length + 1}"><table><thead><tr><th>Programme</th><th>Temps réel</th><th>Temps CPU</th><th>Mémoire</th><th>Exécutions</th></tr></thead><tbody>${
+        ps.map(p => `<tr><td>${esc(p.name)}</td><td>${p.wall.toFixed(3)} s</td><td>${p.cpu.toFixed(3)} s</td><td>${p.mem.toFixed(1)} Mio</td><td>${p.runs - p.failed}/${p.runs}</td></tr>`).join('')
+      }${r.slow.map(s => `<tr><td>${esc(s.name)}</td><td colspan="4">écarté : échec ou plus de ${D.maxTime} s</td></tr>`).join('')}</tbody></table></td></tr>`;
+    }
+    return `<tr class="row" tabindex="0" data-k="${esc(key)}" aria-expanded="${open}"><td><b>${esc(r.algo)}</b><small>${esc(r.size)}</small></td>${tds}</tr>${det}`;
+  }).join('');
+  document.getElementById('t').innerHTML = head + '<tbody>' + body + '</tbody>';
+  for (const g of ['tbl', 'met']) for (const b of document.querySelectorAll(`#${g} button`)) b.setAttribute('aria-pressed', b.dataset.v === state[g]);
+  try { localStorage.setItem('bench-report', JSON.stringify({tbl: state.tbl, met: state.met})); } catch (e) {}
+}
+
+const runs = Math.max(...Object.values(D.tables).flat().flatMap(r => r.programs.map(p => p.runs)));
+const cpu = D.cpu ? `BENCH_CPU=${D.cpu} (threads épinglés sur ${D.cpu} cœurs physiques)` : 'tous les cœurs';
+document.getElementById('facts').textContent = `${D.model}, ${cpu}. Mesuré le ${D.date} avec hyperfine : médiane de ${runs} exécutions après un échauffement, sortie vers /dev/null.`;
+for (const g of ['tbl', 'met']) document.getElementById(g).addEventListener('click', e => {
+  const b = e.target.closest('button'); if (b) { state[g] = b.dataset.v; render(); }
+});
+const toggle = tr => { const k = tr.dataset.k; state.open.has(k) ? state.open.delete(k) : state.open.add(k); render(); document.querySelector(`tr.row[data-k="${CSS.escape(k)}"]`)?.focus(); };
+const t = document.getElementById('t');
+t.addEventListener('click', e => { const tr = e.target.closest('tr.row'); if (tr) toggle(tr); });
+t.addEventListener('keydown', e => { const tr = e.target.closest('tr.row'); if (tr && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); toggle(tr); } });
+if (!D.tables[state.tbl] || !METRIC[state.met]) state = {tbl: 'multi', met: 'wall', open: new Set()};
+render();
+}
+</script>
+</body>
+</html>
