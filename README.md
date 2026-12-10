@@ -175,24 +175,46 @@ make report BENCH_CPU=4     # résultats d'un bench lancé avec BENCH_CPU=4
 ```
 
 Écrit `report.html` : une ligne par algorithme, une colonne par langage, chaque cellule montrant
-le meilleur programme du langage, coloré selon son rang (1er, 2e, 3e, dernier). La page permet de
-passer du tableau multi au tableau single, et du temps réel au temps CPU ou à la mémoire ;
+le meilleur programme du langage, coloré selon son rang (1er, 2e, 3e, dernier). Une ligne avec
+moins de 3 langages n'est pas classée (grisée) et ne compte pas dans le podium. La page permet
+de passer du tableau multi au tableau single, et du temps réel au temps CPU ou à la mémoire ;
 cliquer une ligne affiche tous ses programmes. Le fichier est autonome (CSS, script et données
 intégrés, aucune ressource externe) : il peut être envoyé ou ouvert hors ligne. Il est produit
 par `report.py` à partir de `report.template.html`.
 
 Le numéro de version affiché est la constante `VERSION` en haut de `report.py`.
 
-**Versions précédentes.** `make report` lit aussi, pour chaque tag git du dépôt, le
-`report.html` tel qu'il était commité à ce tag, et intègre ses données dans la page : un
-sélecteur « Voir » permet alors de passer des derniers résultats au rapport de n'importe quel
-tag (le plus récent en premier). Le fichier reste autonome. Pour figer une version :
+**Notes.** `report-notes.txt` contient des remarques sur certains programmes, une par ligne
+(`algo label: texte`, par exemple `zstd java: …`). La cellule du programme porte alors un « † »
+avec la note en infobulle, ainsi que son nom dans le détail de la ligne.
+
+**Options et code source.** Survoler le nom d'un langage affiche ses options de compilation
+(celles de la plupart de ses programmes, puis celles de certains seulement) et l'environnement
+d'exécution donné par `bench.sh` (`BENCH_CPU`, `OMP_NUM_THREADS`, `GOMAXPROCS`,
+`TENOR_VT_STACK_RESERVE`, épinglage…). Elles viennent des fichiers `bin/LABEL.cmd` (commande de
+compilation, écrite par `make build`) et `bin/results*.env` (écrit par `make bench`). Dans le
+détail d'une ligne, chaque programme a un bouton « Code » vers sa source
+sur le dépôt distant `origin` : au commit (ou à la branche) courant pour les derniers résultats,
+au tag choisi pour une ancienne version.
+
+**Versions précédentes.** `make report` lit aussi, pour chaque tag git de la forme `x.y` (ou
+`vx.y`), le `report.html` tel qu'il était commité à ce tag, et intègre ses données dans la
+page : le sélecteur de version, en haut, permet alors de passer des derniers résultats au
+rapport de n'importe lequel de ces tags (le plus récent en premier). Le fichier reste autonome. Pour figer une version :
 
 ```sh
 make report
 git add report.html && git commit -m "Rapport 1.1"
-git tag v1.1                  # n'importe quel nom de tag
+git tag v1.1                  # x.y : nouveaux résultats, proposés dans le sélecteur
 ```
+
+Les tags `x.y.z` (par exemple `v1.1.1`) marquent des changements du rapport lui-même, pas des
+algorithmes : ils ne sont pas proposés dans le sélecteur.
+
+Pour un tag dont le rapport ne contient pas encore les options de compilation (`v1.0`), `make
+report` les reconstitue à partir du code du tag : il rejoue son `bench.sh` sur une copie de ses
+fichiers, en notant chaque commande de compilation au lieu de l'exécuter, avec les variables de
+son `Makefile`.
 
 Les tags dont le commit ne contient pas de `report.html` sont ignorés ; sans tag, le sélecteur
 n'apparaît pas.

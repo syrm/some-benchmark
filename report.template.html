@@ -39,6 +39,7 @@ h1{font-size:clamp(28px,4vw,42px);line-height:1.08;letter-spacing:-.02em;margin:
 .seg button[aria-pressed=true]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
 .seg button:focus-visible,tr.row:focus-visible{outline:2px solid var(--r2);outline-offset:2px}
 .legend{display:flex;flex-wrap:wrap;gap:8px;align-items:center;font-size:14px;color:var(--mute)}
+.legend+.legend{margin-top:8px}
 .chip{display:inline-block;color:#fff;font-weight:600;border-radius:5px;padding:3px 10px;font-variant-numeric:tabular-nums}
 .c1{background:var(--r1)}.c2{background:var(--r2)}.c3{background:var(--r3)}.cl{background:var(--rl)}
 .pod h2,.grid h2{font-size:17px;margin:0 0 10px}
@@ -58,11 +59,15 @@ td b{font-weight:600}
 td small{display:block;color:var(--mute);font-size:13px;font-weight:400}
 td .chip{min-width:4.2em;text-align:right}
 td .plain{display:inline-block;padding:3px 10px}
+.chip.na{background:transparent;color:var(--mute);font-weight:500;border:1px dashed var(--mute);padding:2px 9px}
 .dash{color:var(--mute)}
 tr.det td{background:var(--soft);padding:12px 16px;white-space:normal}
 .det table{width:auto}
 .det td,.det th{border:0;padding:3px 14px 3px 0;background:none}
-.note{color:var(--mute);font-size:14px;margin:18px 0 0;max-width:80ch}
+th .tip,.det .tip{cursor:help;border-bottom:1px dotted currentColor}
+.src{display:inline-flex;align-items:center;gap:4px;min-height:32px;padding:0 12px;border:1px solid var(--line);border-radius:999px;color:var(--ink);background:var(--bg);font-size:13px;font-weight:600;text-decoration:none;white-space:nowrap}
+.src:hover{border-color:var(--ink)}
+.src:focus-visible{outline:2px solid var(--r2);outline-offset:2px}
 @media(max-width:760px){.top{grid-template-columns:minmax(0,1fr)}.seg span{width:100%}}
 @media(max-width:600px){table{font-size:13px}th,td{padding:6px 5px}td .chip{min-width:0;padding:2px 6px}}
 </style>
@@ -76,7 +81,8 @@ tr.det td{background:var(--soft);padding:12px 16px;white-space:normal}
     <div class="ctl">
       <div class="seg" id="tbl"><span>Tableau</span><button data-v="multi" aria-pressed="true">Multi-thread</button><button data-v="single" aria-pressed="false">Mono-thread</button></div>
       <div class="seg" id="met"><span>Mesure</span><button data-v="wall" aria-pressed="true">Temps réel</button><button data-v="cpu" aria-pressed="false">Temps CPU</button><button data-v="mem" aria-pressed="false">Mémoire</button></div>
-      <div class="legend"><span class="chip c1">1er</span><span class="chip c2">2e</span><span class="chip c3">3e</span><span class="chip cl">dernier</span> classés dans chaque ligne</div>
+      <div class="legend"><span class="chip c1">1er</span><span class="chip c2">2e</span><span class="chip c3">3e</span><span class="chip cl">dernier</span><span>classés dans chaque ligne</span></div>
+      <div class="legend"><span class="chip na">non classé</span><span>moins de 3 langages</span></div>
     </div>
     <div class="pod"><h2 id="podh">Places sur le podium</h2><div id="pod"></div></div>
   </div>
@@ -85,7 +91,6 @@ tr.det td{background:var(--soft);padding:12px 16px;white-space:normal}
   <section class="grid">
     <h2 id="gridh"></h2>
     <div class="scroll"><table id="t"></table></div>
-    <p class="note">Chaque cellule montre le meilleur programme du langage (survolez-la pour son nom, cliquez une ligne pour voir tous les programmes). Les valeurs sont comparées arrondies : des valeurs égales partagent le même rang. « &gt; 5 s » : tous les programmes du langage ont échoué ou dépassé la limite et ont été écartés. * : certaines exécutions mesurées de ce programme ont échoué, la médiane porte sur les réussies. « — » : aucun programme. Le tableau mono-thread ne contient que les versions réellement mono-thread, à une taille plus petite.</p>
   </section>
 </main>
 <script type="application/json" id="data">/*DATA*/null</script>
@@ -104,7 +109,12 @@ const esc = s => String(s).replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;',
 let state = {tbl: 'multi', met: 'wall', open: new Set()};
 try { Object.assign(state, JSON.parse(localStorage.getItem('bench-report') || '{}'), {open: new Set()}); } catch (e) {}
 
-// Best program per language in a row, and its rank: competition ranking on the shown values.
+// Best program per language in a row, and its rank: dense ranking on the shown (rounded) values,
+// so equal values share a place and the next value takes the next place (1st, 1st, 2nd, 3rd).
+// The largest value is "last" unless it is also the smallest (every value equal); "last" takes
+// precedence over 2nd or 3rd. A language whose programs were all left out (> MAX_TIME) is last.
+// A row with fewer than MIN_LANGS languages (left out ones included) is not ranked: class 'na'.
+const MIN_LANGS = 3;
 function rank(row, met) {
   const m = METRIC[met], cells = {};
   for (const p of row.programs) {
@@ -113,13 +123,62 @@ function rank(row, met) {
   }
   for (const s of row.slow) if (!cells[s.lang]) cells[s.lang] = {slow: true, shown: Infinity, names: []};
   for (const s of row.slow) if (cells[s.lang].slow) cells[s.lang].names.push(s.name);
-  const vals = Object.values(cells).map(c => c.shown);
-  const max = Math.max(...vals);
+  if (Object.keys(cells).length < MIN_LANGS) {
+    for (const c of Object.values(cells)) { c.rank = 0; c.cls = 'na'; }
+    return cells;
+  }
+  const distinct = [...new Set(Object.values(cells).map(c => c.shown))].sort((a, b) => a - b);
+  const worst = distinct[distinct.length - 1];
   for (const c of Object.values(cells)) {
-    c.rank = 1 + vals.filter(v => v < c.shown).length;
-    c.cls = c.rank === 1 ? 'c1' : c.shown === max && vals.length > 1 ? 'cl' : c.rank === 2 ? 'c2' : c.rank === 3 ? 'c3' : '';
+    c.rank = distinct.indexOf(c.shown) + 1;
+    c.cls = c.rank === 1 ? 'c1' : c.shown === worst ? 'cl' : c.rank === 2 ? 'c2' : c.rank === 3 ? 'c3' : '';
   }
   return cells;
+}
+
+// Tooltip of a language column: its build options (the ones of most of its programs, then the
+// ones of some programs) and the run environment that bench.sh gave it.
+function langTip(l, n) {
+  const info = (D.langInfo || {})[l];
+  if (!info) return '';
+  const q = w => /[\s"]/.test(w) ? w.replace(/^([A-Z_][A-Z0-9_]*=)(.*)$/, '$1"$2"') : w;
+  const lines = [n];
+  const b = info.build;
+  if (b) {
+    const env = b.common.filter(o => /^[A-Z_][A-Z0-9_]*=/.test(o)), opts = b.common.filter(o => !env.includes(o));
+    lines.push('', `Compilation (${b.programs} programme${b.programs > 1 ? 's' : ''}) :`, '  ' + [...env.map(q), b.tool, ...opts].join(' '));
+    if (b.some.length) lines.push('  Selon le programme : ' + b.some.map(q).join(' '));
+  } else {
+    lines.push('', 'Pas de compilation (interprété)');
+  }
+  const env = Object.entries(info.env || {});
+  if (info.run || env.length) {
+    lines.push('', 'Exécution :');
+    if (info.run) lines.push('  ' + info.run + ' …');
+    const vars = env.filter(([k]) => k !== 'PIN').map(([k, v]) => `${k}=${v.length > 1 ? v.join(' ou ') + ' (selon le benchmark)' : q(v[0])}`);
+    if (vars.length) lines.push('  ' + vars.join(' '));
+    const pin = env.find(([k]) => k === 'PIN');
+    if (pin) lines.push('  Épinglé : ' + pin[1].join(' ou '));
+  }
+  return lines.join('\n');
+}
+
+// Link to the source of a program in the repository: at the tag of the version shown, or at the
+// commit (or branch) of the working tree for the latest results.
+// Run command of a program when it says more than the path of the binary (a JVM and its
+// options, an interpreter and its launcher): shown as the tooltip of the program's name.
+const runOf = p => p.run && p.run.trim().split(/\s+/).length > 1 ? p.run : '';
+const progName = p => runOf(p) ? `<span class="tip" title="${esc('Lancement : ' + runOf(p))}">${esc(p.name)}</span>` : esc(p.name);
+
+
+function srcLink(p) {
+  const s = ALL.source;
+  if (!s || !p.src) return '';
+  const ref = sel.tag || s.ref;
+  const kind = (s.gitlab ? '-/' : '') + (p.srcDir ? 'tree' : 'blob');
+  const path = (s.prefix + p.src).split('/').map(encodeURIComponent).join('/');
+  const url = `${s.web}/${kind}/${encodeURIComponent(ref)}/${path}`;
+  return `<a class="src" href="${esc(url)}" target="_blank" rel="noopener" title="${esc(p.src + ' @ ' + ref)}">Code ↗</a>`;
 }
 
 function render() {
@@ -127,38 +186,40 @@ function render() {
   const ranked = rows.map(r => rank(r, state.met));
   const langs = LANGS.filter(([l]) => ranked.some(c => c[l]));
   const tally = Object.fromEntries(langs.map(([l]) => [l, {c1: 0, c2: 0, c3: 0}]));
-  ranked.forEach(c => langs.forEach(([l]) => { const x = c[l]; if (x && x.rank <= 3 && !x.slow) tally[l]['c' + x.rank]++; }));
+  ranked.forEach(c => langs.forEach(([l]) => { const x = c[l]; if (x && tally[l][x.cls] !== undefined) tally[l][x.cls]++; }));
   const wins = langs.map(([l, n]) => [n, tally[l].c1]).sort((a, b) => b[1] - a[1]);
+  const rankedRows = ranked.filter(c => !Object.values(c).some(x => x.cls === 'na')).length;
+  const counted = rankedRows === rows.length ? `${rows.length} benchmarks ${state.tbl === 'multi' ? 'multi-thread' : 'mono-thread'}` : `${rankedRows} benchmarks ${state.tbl === 'multi' ? 'multi-thread' : 'mono-thread'} classés`;
   const label = state.tbl === 'multi' ? 'multi-thread' : 'mono-thread';
-  document.getElementById('title').textContent = rows.length
-    ? `${wins[0][0]} arrive premier sur ${wins[0][1]} des ${rows.length} benchmarks ${label}` + (state.met === 'wall' ? '' : state.met === 'cpu' ? ' en temps CPU' : ' en mémoire')
-    : 'Aucun résultat ' + label;
+  document.getElementById('title').textContent = rankedRows
+    ? `${wins[0][0]} arrive premier sur ${wins[0][1]} des ${counted}` + (state.met === 'wall' ? '' : state.met === 'cpu' ? ' en temps CPU' : ' en mémoire')
+    : (rows.length ? 'Aucun benchmark classé ' : 'Aucun résultat ') + label;
   document.getElementById('gridh').textContent = m.h;
-  document.getElementById('podh').textContent = `Places sur le podium, ${rows.length} benchmarks ${label}`;
+  document.getElementById('podh').textContent = `Places sur le podium, ${counted}`;
   const order = langs.slice().sort((a, b) => { const x = tally[a[0]], y = tally[b[0]]; return y.c1 - x.c1 || y.c2 - x.c2 || y.c3 - x.c3; });
   document.getElementById('pod').innerHTML = order.map(([l, n]) => {
-    const t = tally[l], w = k => (100 * t[k] / Math.max(rows.length, 1)).toFixed(2) + '%';
+    const t = tally[l], w = k => (100 * t[k] / Math.max(rankedRows, 1)).toFixed(2) + '%';
     return `<div class="r"><span>${esc(n)}</span><div class="bar"><i class="c1" style="width:${w('c1')}"></i><i class="c2" style="width:${w('c2')}"></i><i class="c3" style="width:${w('c3')}"></i></div><span class="n">${t.c1} · ${t.c2} · ${t.c3}</span></div>`;
   }).join('');
-  const head = `<thead><tr><th>Benchmark</th>${langs.map(([, n]) => `<th>${esc(n)}</th>`).join('')}</tr></thead>`;
+  const head = `<thead><tr><th>Benchmark</th>${langs.map(([l, n]) => { const tip = langTip(l, n); return tip ? `<th title="${esc(tip)}"><span class="tip">${esc(n)}</span></th>` : `<th>${esc(n)}</th>`; }).join('')}</tr></thead>`;
   const body = rows.map((r, i) => {
     const c = ranked[i];
     const tds = langs.map(([l]) => {
       const x = c[l];
       if (!x) return '<td><span class="dash">—</span></td>';
       if (x.slow) return `<td title="${esc(x.names.join(', '))} : écarté (échec ou plus de ${D.maxTime} s)"><span class="chip ${x.cls}">&gt; ${D.maxTime} s</span></td>`;
-      const p = x.p, tip = `${p.name} · ${p.wall.toFixed(3)} s réel · ${p.cpu.toFixed(3)} s CPU · ${p.mem.toFixed(1)} Mio` + (p.failed ? ` · ${p.failed}/${p.runs} exécutions en échec` : '');
-      return `<td title="${esc(tip)}"><span class="${x.cls ? 'chip ' + x.cls : 'plain'}">${m.fmt(x.v)}${p.failed ? ' *' : ''}</span></td>`;
+      const p = x.p, tip = `${p.name} · ${p.wall.toFixed(3)} s réel · ${p.cpu.toFixed(3)} s CPU · ${p.mem.toFixed(1)} Mio` + (p.failed ? ` · ${p.failed}/${p.runs} exécutions en échec` : '') + (p.note ? `\n† ${p.note}` : '');
+      return `<td title="${esc(tip)}"><span class="${x.cls ? 'chip ' + x.cls : 'plain'}">${m.fmt(x.v)}${p.failed ? ' *' : ''}${p.note ? ' †' : ''}</span></td>`;
     }).join('');
     const key = state.tbl + r.algo, open = state.open.has(key);
     let det = '';
     if (open) {
       const ps = r.programs.slice().sort((a, b) => a[state.met] - b[state.met]);
-      det = `<tr class="det"><td colspan="${langs.length + 1}"><table><thead><tr><th>Programme</th><th>Temps réel</th><th>Temps CPU</th><th>Mémoire</th><th>Exécutions</th></tr></thead><tbody>${
-        ps.map(p => `<tr><td>${esc(p.name)}</td><td>${p.wall.toFixed(3)} s</td><td>${p.cpu.toFixed(3)} s</td><td>${p.mem.toFixed(1)} Mio</td><td>${p.runs - p.failed}/${p.runs}</td></tr>`).join('')
-      }${r.slow.map(s => `<tr><td>${esc(s.name)}</td><td colspan="4">écarté : échec ou plus de ${D.maxTime} s</td></tr>`).join('')}</tbody></table></td></tr>`;
+      det = `<tr class="det"><td colspan="${langs.length + 1}"><table><thead><tr><th>Programme</th><th>Temps réel</th><th>Temps CPU</th><th>Mémoire</th><th>Exécutions</th><th></th></tr></thead><tbody>${
+        ps.map(p => `<tr><td>${progName(p)}${p.note ? ` <span class="tip" title="${esc(p.note)}">†</span>` : ''}</td><td>${p.wall.toFixed(3)} s</td><td>${p.cpu.toFixed(3)} s</td><td>${p.mem.toFixed(1)} Mio</td><td>${p.runs - p.failed}/${p.runs}</td><td>${srcLink(p)}</td></tr>`).join('')
+      }${r.slow.map(s => `<tr><td>${esc(s.name)}</td><td colspan="5">écarté : échec ou plus de ${D.maxTime} s</td></tr>`).join('')}</tbody></table></td></tr>`;
     }
-    return `<tr class="row" tabindex="0" data-k="${esc(key)}" aria-expanded="${open}"><td><b>${esc(r.algo)}</b><small>${esc(r.size)}</small></td>${tds}</tr>${det}`;
+    return `<tr class="row" tabindex="0" data-k="${esc(key)}" aria-expanded="${open}"><td><b>${esc(r.algo)}</b><small>${esc(r.size)}${Object.values(c).some(x => x.cls === 'na') ? ' · non classé' : ''}</small></td>${tds}</tr>${det}`;
   }).join('');
   document.getElementById('t').innerHTML = head + '<tbody>' + body + '</tbody>';
   for (const g of ['tbl', 'met']) for (const b of document.querySelectorAll(`#${g} button`)) b.setAttribute('aria-pressed', b.dataset.v === state[g]);

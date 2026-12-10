@@ -65,6 +65,7 @@ run_logged() {
     local label=$1; shift
     local logf="$BIN/$label.log"
     if "$@" >"$logf" 2>&1; then
+        write_cmd "$label" "$@"   # only a successful build: a failed one keeps the binary of an earlier build
         return 0
     fi
     report_failure "$label" "$logf"
@@ -79,6 +80,19 @@ report_failure() { # label log
         fail "$1" "build failed (see ${2#"$ROOT"/})"
         tail -n 8 "$2" | sed 's/^/      /' >&2
     fi
+}
+
+# Writes ALGO/bin/LABEL.cmd: the build command of LABEL (for make report), paths relative to the
+# examples directory. bash -c "script" is written as the script itself.
+write_cmd() { # label command...
+    local label=$1; shift
+    local text
+    if [[ $1 == bash && $2 == -c ]]; then
+        text=$3
+    else
+        text=$(printf '%q ' "$@"); text=${text% }
+    fi
+    printf '%s\n' "${text//$ROOT\//}" >"$BIN/$label.cmd"
 }
 
 write_run() { # label command...
@@ -205,9 +219,10 @@ build_go() {
                     [[ -n $path ]] && { go get "$path@$version" || exit 1; }
                 done <"$req"
             fi
-            go mod tidy && GOAMD64=v3 go build -trimpath -o "$BIN/$label" .
+            go mod tidy && GOAMD64=v3 go build -trimpath -buildvcs=false -o "$BIN/$label" .
         ) >"$BIN/$label.log" 2>&1
         if [[ $? -eq 0 ]]; then
+            write_cmd "$label" env GOAMD64=v3 go build -trimpath -buildvcs=false -o "$BIN/$label" .
             write_run "$label" "$BIN/$label"; ok "$label" "GOAMD64=v3"
         else
             report_failure "$label" "$BIN/$label.log"
@@ -542,6 +557,15 @@ bench_table() { # table size
     [[ $table == all ]] && res="$BIN/results${BENCH_CPU:+-cpu$BENCH_CPU}"
     # For make report: the size of the run and the implementations left out of it.
     printf '%s\n' "$SIZE_DESC" >"$res.size"
+    # The runtime environment of the run: variables set for the programs, and the CPUs they are pinned to.
+    {
+        local v
+        for v in BENCH_CPU OMP_NUM_THREADS RAYON_NUM_THREADS TOKIO_WORKER_THREADS GOMAXPROCS \
+            DOTNET_PROCESSOR_COUNT JAVA_TOOL_OPTIONS TENOR_VT_STACK_RESERVE; do
+            [[ -n ${!v} ]] && printf '%s=%s\n' "$v" "${!v}"
+        done
+        ((${#RUN_PREFIX[@]})) && printf 'PIN=%s\n' "${RUN_PREFIX[*]}"
+    } >"$res.env"
     printf '%s\n' "${slow[@]}" >"$res.slow"
     # shellcheck disable=SC2086
     "${RUN_PREFIX[@]}" hyperfine -N --warmup 1 --input "$RUN_INPUT" \
