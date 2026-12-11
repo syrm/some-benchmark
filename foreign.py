@@ -58,7 +58,7 @@ LINE = re.compile(r'^\s*([\d.]+)%\s+(.*?)\s+\[([.kgu])\]\s+(.*)$')
 def lib_name(dso):
     """libzstd.so.1.6.0 -> libzstd, [JIT] tid 12 -> [JIT]."""
     if dso.startswith('[JIT]'):
-        return 'code JIT'   # machine code generated at run time by a library (PCRE2 JIT...)
+        return 'PCRE (code JIT)'   # machine code that PCRE compiles the regexes into (STUDY_JIT_COMPILE)
     base = dso.rsplit('/', 1)[-1]
     return re.sub(r'\.so(\.[\d.]+)?$', '', base.split(' ')[0])
 
