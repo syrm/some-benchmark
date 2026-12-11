@@ -4,9 +4,9 @@
 #   make -j8 build                  same, several algorithms at a time
 #   make check ALGO=fasta           compare each output with expected.txt
 #   make bench ALGO=fasta           hyperfine over all implementations, in two tables: the
-#                                   multithreaded ones, then the single-threaded ones on a smaller
-#                                   size (sizes and single-threaded labels in bench-sizes.txt);
-#                                   implementations slower than MAX_TIME (5 s) are left out
+#                                   programs of ALGO/multi/, then those of ALGO/single/ on a
+#                                   smaller size (sizes in bench-sizes.txt);
+#                                   implementations slower than MAX_TIME (60 s) are left out
 #   make bench-native ALGO=fasta    same, compiled languages only: $(NATIVE_LANGS)
 #   make bench ALGO=fasta LANGS='tenor rust' ARGS=10000000 ARGS_SINGLE=1000000 TABLE=multi
 #                                   ARGS: size of the multi-thread table (knucleotide/regexredux/
@@ -15,7 +15,7 @@
 #                                   (default 8; BENCH_CPU= for no limit, all processors)
 #                                   (BENCH_PIN=0: no pinning); results in bin/results-multi-cpu4.md
 #   make calibrate [ALGO=fasta]     recompute the sizes of bench-sizes.txt on this machine
-#   make clean                      remove the */bin/ directories
+#   make clean                      remove the algos/*/bin/ directories
 #
 # Options: LANGS (languages: tenor c rust zig nim go java csharp python), FILTER (regex on
 # labels, e.g. '^(tenor|rust-7)$'), HYPERFINE_OPTS (e.g. '--runs 20'), JAVA_OPTS, TABLE (multi or
@@ -67,4 +67,4 @@ list:
 	@echo $(ALGOS)
 
 clean:
-	rm -rf $(addsuffix /bin,$(ALGOS))
+	rm -rf $(addprefix algos/,$(addsuffix /bin,$(ALGOS)))

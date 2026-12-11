@@ -1,11 +1,30 @@
 # Benchmarks des exemples
 
-Chaque dossier d'algorithme (`fasta/`, `nbody/`, …) contient la version Tenor (`src/`, et ses
-variantes `src-xxx/`) et des implémentations de référence dans d'autres langages
-(`reference/` pour C, `reference-rust/`, `reference-zig/`, `reference-nim/`, `reference-go/`,
-`reference-java/`, `reference-csharp/`, `reference-python/`). Le `Makefile` et `bench.sh` les
-compilent toutes avec les options les plus rapides, vérifient leur sortie et les mesurent avec
-hyperfine. `make report` rassemble les résultats dans une page HTML autonome.
+Les algorithmes sont rangés dans `algos/`. Chaque dossier d'algorithme (`algos/fasta/`,
+`algos/nbody/`, …) contient un programme par langage (Tenor, C, Rust, Zig, Nim, Go, Java, C#,
+Python) et par tableau. Tous les programmes d'un tableau suivent le même algorithme naïf, décrit
+dans le `README.md` du tableau : le benchmark compare les langages et leurs compilateurs, pas des
+astuces d'implémentation.
+
+```
+algos/mandelbrot/
+├── args.txt, expected.bin   arguments et sortie attendue de make check
+├── single/                  tableau single : l'algorithme naïf de single/README.md,
+│   ├── README.md            un programme par langage, sans astuce
+│   ├── c/main.c             → label c-single
+│   ├── rust/                → rust-single (crate Cargo)
+│   └── tenor/ …             → tenor-single
+├── multi/                   tableau multi : l'algorithme naïf multi-thread de multi/README.md
+│   ├── README.md            (threads standard créés puis attendus, blocs contigus statiques)
+│   ├── c/main.c             → label c
+│   ├── rust/                → rust
+│   └── tenor/ …             → tenor
+├── tests/                   tests des sorties de certains programmes
+└── bin/                     généré par make build (binaires, résultats)
+```
+
+Le `Makefile` et `bench.sh` les compilent toutes avec les options les plus rapides, vérifient
+leur sortie et les mesurent avec hyperfine. `make report` rassemble les résultats dans une page HTML autonome.
 
 ## Démarrage rapide
 
@@ -55,16 +74,17 @@ make build                  # tous les algorithmes
 make -j8 build              # plusieurs algorithmes en parallèle
 make build ALGO=fasta       # un seul
 make list                   # liste des algorithmes
-make clean                  # supprime les dossiers */bin/
+make clean                  # supprime les dossiers algos/*/bin/
 ```
 
-Chaque programme compilé va dans `ALGO/bin/LABEL`, avec `LABEL.run` (sa ligne de commande) et
-`LABEL.log` (la sortie du compilateur, à lire en cas d'échec). Le label est le langage suivi du
-numéro de la version : `tenor`, `tenor-threads-jump`, `c-3`, `rust-jump`, `zig-1`…
+Dans la suite, `ALGO` désigne `algos/<algorithme>`. Chaque programme compilé va dans
+`ALGO/bin/LABEL`, avec `LABEL.run` (sa ligne de commande) et `LABEL.log` (la sortie du
+compilateur, à lire en cas d'échec). Le label est le nom du langage : `tenor`, `c`, `rust`…
+dans `multi/`, `tenor-single`, `c-single`… dans `single/`.
 
 Options de compilation appliquées :
 
-- **Tenor** : `--backend=llvm --opt-level=2 --target-cpu=native --codegen-units=1` (un label par
+- **Tenor** : `--backend=llvm --opt-level=3 --target-cpu=native --codegen-units=1` (un label par
   dossier `src*`).
 - **C** : les fichiers `.build` du Benchmarks Game adaptés à Linux, avec `-march=native` et
   `-ffp-contract=off` (sinon les FMA changent la sortie de mandelbrot) ; sans `.build` :
@@ -98,18 +118,18 @@ make bench ALGO=fasta HYPERFINE_OPTS='--runs 20'
 
 Chaque algorithme est mesuré en **deux tableaux** :
 
-- **multi** : les programmes multi-thread, à une taille calibrée pour atteindre si possible
-  environ 60 ms pour le plus rapide ;
-- **single** : seulement les versions réellement mono-thread, à une taille plus petite pour
-  qu'elles restent sous 5 s.
+- **multi** : les programmes de `multi/`, multi-thread, qui suivent tous le même algorithme
+  naïf (décrit dans `multi/README.md`) ;
+- **single** : les programmes de `single/`, mono-thread, qui suivent tous le même algorithme
+  naïf (décrit dans `single/README.md`), à une taille plus petite pour qu'ils restent sous 60 s.
 
-Les tailles et la liste des programmes mono-thread sont dans `bench-sizes.txt`
-(`algo | taille multi | taille single | labels mono-thread`). `-` veut dire pas de tableau
-single, `all` un seul tableau pour tous les programmes (algorithmes mono-thread par nature ou de
-concurrence), `none` aucun argument. Un label qui finit par `-single` est toujours mono-thread.
+Les tailles sont dans `bench-sizes.txt` (`algo | taille multi | taille single | tableau`).
+`-` veut dire pas de tableau single, `none` aucun argument. `all` dans la dernière colonne fait
+un seul tableau pour tous les programmes (algorithmes mono-thread par nature ou de
+concurrence) ; sinon elle est vide.
 
 Avant les mesures, chaque programme est lancé une fois : ceux qui échouent ou dépassent
-`MAX_TIME` (5 s par défaut) sont écartés du tableau et listés comme « left out ». Ensuite,
+`MAX_TIME` (60 s par défaut) sont écartés du tableau et listés comme « left out ». Ensuite,
 hyperfine fait une exécution d'échauffement puis les mesures, sortie vers `/dev/null`. Une sélection vide ou sans essai admissible renvoie le code 2. Un contrôle de sortie ou un export Hyperfine en échec ne remplace pas les fichiers archivés du tableau.
 Ce protocole mesure de **nouveaux processus de bout en bout**, démarrage et sortie inclus,
 avec un essai préalable qui peut déjà réchauffer les caches système. Un échauffement de
@@ -180,7 +200,7 @@ make calibrate ALGO=fasta   # un seul
 
 Pour chaque tableau (multi et single) de chaque algorithme, essaie des tailles croissantes et
 retient la plus petite où le programme le plus rapide dure au moins 60 ms ; un programme qui
-échoue ou dépasse 5 s n'est plus essayé aux tailles suivantes. Sans taille atteignant le seuil,
+échoue ou dépasse 60 s n'est plus essayé aux tailles suivantes. Sans taille atteignant le seuil,
 retient la dernière taille ayant au moins un essai réussi. Si un tableau non vide n'en a aucun,
 la calibration échoue sans changer la ligne de cet algorithme dans `bench-sizes.txt`. La
 calibration utilise toujours tous les processeurs, quel que soit `BENCH_CPU`. À refaire sur une
@@ -194,8 +214,10 @@ make report BENCH_CPU=4     # résultats d'un bench lancé avec BENCH_CPU=4
 ```
 
 Écrit `report.html` : une ligne par algorithme, une colonne par langage, chaque cellule montrant
-le meilleur programme du langage, coloré selon son rang (1er, 2e, 3e, dernier). Une ligne avec
-moins de 3 langages n'est pas classée (grisée) et ne compte pas dans le podium. La page permet
+le meilleur programme du langage, coloré selon son rang (1er, 2e, 3e, dernier). Le score d'un
+langage est la moyenne géométrique, sur les benchmarks, de son temps divisé par le
+meilleur temps du benchmark (×1 = toujours premier) : chaque benchmark pèse autant quelle que soit
+sa durée. Un programme écarté (plus de 60 s) compte pour 60 s, le score est alors un minimum (≥). La page permet
 de passer du tableau multi au tableau single, et du temps réel au temps CPU ou à la mémoire ;
 cliquer une ligne affiche tous ses programmes. Le fichier est autonome (CSS, script et données
 intégrés, aucune ressource externe) : il peut être envoyé ou ouvert hors ligne. Il est produit
@@ -261,17 +283,18 @@ n'apparaît pas.
 
 ## Ajouter une implémentation
 
-Il suffit de déposer les sources au bon endroit, `make build ALGO=x` les prend en compte :
+Il suffit de créer le dossier du programme, `make build ALGO=x` le prend en compte. Le premier
+mot du nom donne le langage, le reste la variante :
 
-- **Tenor** : un dossier `src-nom/` → label `tenor-nom` ;
-- **C** : `reference/x-clang-N.c`, avec un `x-clang-N.build` facultatif → `c-N` (`c-N-single`
-  si le fichier, compilé sans `.build`, n'utilise pas de threads) ;
-- **Rust** : un crate `reference-rust/x-rust-N/` → `rust-N` ;
-- **Zig** : `reference-zig/x-zig-N.zig` (et `.libs`) → `zig-N` ;
-- **Nim** : `reference-nim/x_nim_N.nim` (et `.nimflags`) → `nim-N` ;
-- **Go**, **Java**, **C#**, **Python** : sur le même modèle dans leur dossier `reference-*`
-  (`.maven` pour les dépendances Java).
+- **dans `algos/x/multi/`** : un dossier par langage (`c/`, `rust/`, …) → label = nom du
+  langage. Le programme doit suivre exactement l'algorithme de `algos/x/multi/README.md` ;
+- **dans `algos/x/single/`** : un dossier par langage (`c/`, `rust/`, …) → label `langage-single`.
+  Le programme doit suivre exactement l'algorithme de `algos/x/single/README.md`.
 
-Un programme multi-thread doit lire `BENCH_CPU` pour son nombre de threads. Un programme
-mono-thread doit être ajouté à la dernière colonne de `bench-sizes.txt` (ou avoir un label en
-`-single`) pour aller dans le tableau single. Pensez ensuite à `make check ALGO=x`.
+Le dossier contient le programme : les fichiers `.tenor` pour Tenor, un crate Cargo pour Rust,
+un seul fichier source pour les autres langages (`main.c`, `main.zig`, `main.nim`, `main.go`,
+`Program.cs`, `NomDeClasse.java`, `main.py`). Il peut contenir en plus : `build` (commande C,
+sinon `clang -O3`), `libs` (Zig), `nimflags`, `require` (Go), `packages` (C#), `maven` (Java).
+
+Un programme multi-thread doit lire `BENCH_CPU` pour son nombre de threads. Les algorithmes
+marqués `all` dans `bench-sizes.txt` n'ont qu'un tableau, qui contient tout `multi/`. Pensez ensuite à `make check ALGO=x`.

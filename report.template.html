@@ -8,17 +8,17 @@
 <style>
 /* VOICE work: a results sheet read by people who benchmark compilers
    IDEA the ranked results grid of a timing sheet, like the one the user showed
-   PICTURE the grid itself, ranks as coloured chips, with a podium tally per language above
+   PICTURE the grid itself, ranks as coloured chips, with a geometric-mean score per language above
    COLOUR white or near-black ground, ink, rank green / blue / orange / red
    TYPE system sans (Inter if installed), tabular figures in the grid; no external resource, the page is one file
-   LAYOUT title and run facts on top, controls and podium tally, then the full-width grid */
+   LAYOUT title on top, controls and score per language, then the full-width grid, method and run facts in the footer */
 :root{color-scheme:light dark;--bg:light-dark(#ffffff,#10151c);--ink:light-dark(#111827,#e5e9ef);--mute:light-dark(#5b6472,#9aa4b2);--line:light-dark(#e3e6ea,#26303b);--soft:light-dark(#f4f6f8,#18202a);--r1:#0e8f68;--r2:#2563eb;--r3:#ea6a10;--rl:#dc2650}
 :root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
 *{box-sizing:border-box;min-width:0}
 body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Inter,system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;overflow-x:clip}
 .band{padding:clamp(24px,4vw,48px) max(4vw,16px);max-width:1240px;margin:0 auto}
 h1{font-size:clamp(28px,4vw,42px);line-height:1.08;letter-spacing:-.02em;margin:0 0 10px;text-wrap:balance;font-weight:700}
-.facts{color:var(--mute);margin:0;font-size:15px}
+.facts{color:var(--mute);margin:0;font-size:14px}
 .head{display:flex;flex-wrap:wrap;align-items:flex-start;justify-content:space-between;gap:8px 24px;margin-bottom:16px}
 .ver{position:relative;flex:none;margin-top:6px;display:inline-flex;align-items:center;border-radius:999px;background:var(--ink);color:var(--bg);font-size:16px;font-weight:700;white-space:nowrap;font-variant-numeric:tabular-nums}
 .ver[hidden]{display:none}
@@ -29,6 +29,9 @@ h1{font-size:clamp(28px,4vw,42px);line-height:1.08;letter-spacing:-.02em;margin:
 .ver select option{color:var(--ink);background:var(--bg);font-weight:400}
 .ver.pick::after{content:"";position:absolute;right:18px;top:50%;width:7px;height:7px;margin-top:-6px;border-right:2px solid currentColor;border-bottom:2px solid currentColor;transform:rotate(45deg);pointer-events:none}
 .ver.past{background:var(--r3);color:#fff}
+.foot{color:var(--mute);font-size:14px;border-top:1px solid var(--line);margin-top:16px}
+.foot h2{font-size:15px;color:var(--ink);margin:0 0 8px}.foot h2+p,.foot ul{margin:0 0 14px}
+.foot ul{padding-left:1.2em}.foot a{color:inherit}.foot code{font-size:13px}
 .old{margin:0 0 6px;font-size:15px;font-weight:600;color:var(--r3)}
 .old:empty{display:none}
 .top{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:24px 40px;margin-top:28px;align-items:start}
@@ -50,9 +53,9 @@ h1{font-size:clamp(28px,4vw,42px);line-height:1.08;letter-spacing:-.02em;margin:
 .grid{margin-top:32px}
 .scroll{overflow-x:auto;border:1px solid var(--line);border-radius:10px}
 table{border-collapse:collapse;width:100%;font-variant-numeric:tabular-nums}
-th{font-size:13px;font-weight:600;color:var(--mute);text-align:right;padding:12px 10px;border-bottom:1px solid var(--line);white-space:nowrap}
+th{font-size:13px;font-weight:600;color:var(--mute);text-align:center;padding:12px 10px;border-bottom:1px solid var(--line);white-space:nowrap}
 th:first-child,td:first-child{text-align:left}
-td{padding:7px 10px;border-bottom:1px solid var(--line);text-align:right;white-space:nowrap}
+td{padding:7px 10px;border-bottom:1px solid var(--line);text-align:center;white-space:nowrap}
 tr.row{cursor:pointer}
 tr.row:hover td{background:var(--soft)}
 td b{font-weight:600}
@@ -60,11 +63,11 @@ td small{display:block;color:var(--mute);font-size:13px;font-weight:400}
 td .chip{min-width:4.2em;text-align:right}
 td .plain{display:inline-block;padding:3px 10px}
 .det tr.excl td{color:var(--mute)}
-.chip.na{background:transparent;color:var(--mute);font-weight:500;border:1px dashed var(--mute);padding:2px 9px}
 .dash{color:var(--mute)}
 tr.det td{background:var(--soft);padding:12px 16px;white-space:normal}
 .det table{width:auto}
-.det td,.det th{border:0;padding:3px 14px 3px 0;background:none}
+.det td:first-child,.det th:first-child{text-align:left}
+.det td,.det th{text-align:right;border:0;padding:3px 14px 3px 0;background:none}
 th .tip,.det .tip{cursor:help;border-bottom:1px dotted currentColor}
 .src{display:inline-flex;align-items:center;gap:4px;min-height:32px;padding:0 12px;border:1px solid var(--line);border-radius:999px;color:var(--ink);background:var(--bg);font-size:13px;font-weight:600;text-decoration:none;white-space:nowrap}
 .src:hover{border-color:var(--ink)}
@@ -77,15 +80,13 @@ th .tip,.det .tip{cursor:help;border-bottom:1px dotted currentColor}
 <header class="band">
   <div class="head"><h1 id="title">Résultats des benchmarks</h1><div class="ver" id="ver" hidden><span id="vtext"></span><select id="pick" aria-label="Version du rapport" hidden></select></div></div>
   <p class="old" id="old"></p>
-  <p class="facts" id="facts"></p>
   <div class="top">
     <div class="ctl">
       <div class="seg" id="tbl"><span>Tableau</span><button data-v="multi" aria-pressed="true">Multi-thread</button><button data-v="single" aria-pressed="false">Mono-thread</button></div>
       <div class="seg" id="met"><span>Mesure</span><button data-v="wall" aria-pressed="true">Temps réel</button><button data-v="cpu" aria-pressed="false">Temps CPU</button><button data-v="mem" aria-pressed="false">Mémoire</button></div>
       <div class="legend"><span class="chip c1">1er</span><span class="chip c2">2e</span><span class="chip c3">3e</span><span class="chip cl">dernier</span><span>classés dans chaque ligne</span></div>
-      <div class="legend"><span class="chip na">non classé</span><span>moins de 3 langages comparables</span></div>
     </div>
-    <div class="pod"><h2 id="podh">Places sur le podium</h2><div id="pod"></div></div>
+    <div class="pod"><h2 id="podh">Score par langage</h2><div id="pod"></div></div>
   </div>
 </header>
 <main class="band" style="padding-top:0">
@@ -94,6 +95,7 @@ th .tip,.det .tip{cursor:help;border-bottom:1px dotted currentColor}
     <div class="scroll"><table id="t"></table></div>
   </section>
 </main>
+<footer class="band foot"><div id="foot"></div><p class="facts" id="facts"></p></footer>
 <script type="application/json" id="data">/*DATA*/null</script>
 <script>
 {
@@ -114,8 +116,6 @@ try { Object.assign(state, JSON.parse(localStorage.getItem('bench-report') || '{
 // so equal values share a place and the next value takes the next place (1st, 1st, 2nd, 3rd).
 // The largest value is "last" unless it is also the smallest (every value equal); "last" takes
 // precedence over 2nd or 3rd. A language whose programs were all left out (> MAX_TIME) is last.
-// A ranking requires three comparable, successfully measured languages.
-const MIN_LANGS = 3;
 // A program spending more than FOREIGN_MAX % of its CPU time in libraries of other languages
 // (bench.sh foreign) measures those libraries, not its language: it is not ranked.
 const FOREIGN_MAX = 50;
@@ -128,8 +128,6 @@ function rank(row, met) {
     const v = p[met];
     const reason = p.excluded ? p.excluded // report-exclude.txt
       : p.foreign && p.foreign.pct > FOREIGN_MAX ? foreignTip(p.foreign)
-      : row.algo === 'zstd' && p.name === 'java'
-      ? p.note || 'Niveau 1 non pris en charge'
       : !p.runs || p.failed || !Number.isFinite(v) ? 'Mesures manquantes ou en échec' : '';
     if (reason) { excluded.push({p, reason}); continue; }
     if (!cells[p.lang] || v < cells[p.lang].v) cells[p.lang] = {v, p, shown: +m.fmt(v)};
@@ -142,10 +140,6 @@ function rank(row, met) {
   for (const p of row.slow) {
     cells[p.lang] ??= {slow: true, names: []};
     if (cells[p.lang].slow) cells[p.lang].names.push(p.name);
-  }
-  if (measured.length < MIN_LANGS) {
-    for (const c of measured) { c.rank = 0; c.cls = 'na'; }
-    return cells;
   }
   const distinct = [...new Set(measured.map(c => c.shown))].sort((a, b) => a - b);
   const worst = distinct[distinct.length - 1];
@@ -201,25 +195,73 @@ function srcLink(p) {
   return `<a class="src" href="${esc(url)}" target="_blank" rel="noopener" title="${esc(p.src + ' @ ' + ref)}">Code ↗</a>`;
 }
 
+// Footer: how the score is computed, and where the naive algorithms the programs follow are written.
+function repoUrl(path, dir) {
+  const s = ALL.source;
+  if (!s) return '';
+  const ref = sel.tag || s.ref;
+  return `${s.web}/${s.gitlab ? '-/' : ''}${dir ? 'tree' : 'blob'}/${encodeURIComponent(ref)}/${(s.prefix + path).split('/').map(encodeURIComponent).join('/')}`;
+}
+function renderFooter(rows, metWord) {
+  const link = (url, text) => url ? `<a href="${esc(url)}" target="_blank" rel="noopener">${esc(text)}</a>` : esc(text);
+  const tbl = state.tbl;
+  const specs = sel.tag ? '' : rows.map(r => link(repoUrl(`algos/${r.algo}/${tbl}/README.md`), r.algo)).join(', ');
+  const max = D.maxTime;
+  document.getElementById('foot').innerHTML = `
+<h2>Calcul du score</h2>
+<p>Pour chaque benchmark, le ${esc(metWord)} de chaque langage est divisé par le meilleur ${esc(metWord)} du benchmark ;
+le score d'un langage est la moyenne géométrique de ces rapports. ×1 voudrait dire premier partout ; ×2, deux fois plus lent que le meilleur en moyenne.
+Chaque benchmark pèse autant quelle que soit sa durée, et « deux fois plus lent » coûte autant partout (Fleming et Wallace, 1986).
+Chaque cellule est le meilleur programme du langage, à la médiane des exécutions mesurées par hyperfine.${max ? ` Un programme qui échoue ou dépasse ${max} s est compté ${max} s : le score du langage est alors un minimum (≥).` : ''}
+Un † signale un langage dont la bibliothèque standard n'offre pas ce que l'algorithme demande (bibliothèque tierce ou substitut, précisé au survol).</p>
+<h2>Méthode : des algorithmes naïfs</h2>
+<p>Dans chaque tableau, tous les langages suivent le même algorithme naïf, décrit dans le <code>README.md</code> du tableau : la même structure de calcul,
+les structures de données et bibliothèques standard du langage, sans astuce d'optimisation propre à une implémentation.
+Le benchmark compare ainsi les langages, leurs compilateurs et leurs runtimes sur le même travail, et non le talent ou le temps passé par l'auteur de chaque programme.
+En multi-thread, chaque programme découpe le travail en blocs contigus statiques sur des threads standard créés puis attendus ; threadring et virtualthreads mesurent eux les tâches légères standard du langage.</p>
+<ul>
+${specs ? `<li>Algorithmes naïfs du tableau ${tbl === 'multi' ? 'multi-thread' : 'mono-thread'} : ${specs}</li>` : ''}
+<li>${link(repoUrl('README.md'), 'Fonctionnement du banc de mesure')} (compilation, vérification des sorties, mesure)</li>
+<li>${link('https://benchmarksgame-team.pages.debian.net/benchmarksgame/', 'The Computer Language Benchmarks Game')}, d'où viennent la plupart des algorithmes</li>
+<li>${link('https://doi.org/10.1145/5666.5673', 'Fleming et Wallace, « How not to lie with statistics: the correct way to summarize benchmark results », CACM, 1986')}</li>
+<li>${link('https://www.spec.org/cpu2017/Docs/overview.html', 'SPEC CPU 2017')}, dont le score est aussi une moyenne géométrique de rapports</li>
+</ul>`;
+}
+
 function render() {
   const rows = D.tables[state.tbl], m = METRIC[state.met];
   const ranked = rows.map(r => rank(r, state.met));
   const langs = LANGS.filter(([l]) => ranked.some(c => c[l]));
-  const tally = Object.fromEntries(langs.map(([l]) => [l, {c1: 0, c2: 0, c3: 0}]));
-  ranked.forEach(c => langs.forEach(([l]) => { const x = c[l]; if (x && tally[l][x.cls] !== undefined) tally[l][x.cls]++; }));
-  const wins = langs.map(([l, n]) => [n, tally[l].c1]).sort((a, b) => b[1] - a[1]);
-  const rankedRows = ranked.filter(c => Object.values(c).some(x => x.rank > 0)).length;
-  const counted = rankedRows === rows.length ? `${rows.length} benchmarks ${state.tbl === 'multi' ? 'multi-thread' : 'mono-thread'}` : `${rankedRows} benchmarks ${state.tbl === 'multi' ? 'multi-thread' : 'mono-thread'} classés`;
+  // Score of a language: geometric mean, over the benchmarks, of its time divided by the
+  // best time of the benchmark (1 = always the fastest). A program left out because slower than
+  // maxTime counts as maxTime, so its score is then a lower bound (shown with ≥). Each benchmark
+  // weighs the same whatever its duration, and twice as slow costs the same everywhere.
+  const score = Object.fromEntries(langs.map(([l]) => [l, {log: 0, n: 0, slow: 0}]));
+  ranked.forEach(c => {
+    const measured = Object.values(c).filter(x => x.rank > 0);
+    if (!measured.length) return;
+    const best = Math.min(...measured.map(x => x.v));
+    langs.forEach(([l]) => {
+      const x = c[l];
+      if (x && x.rank > 0) { score[l].log += Math.log(x.v / best); score[l].n++; }
+      else if (x && x.slow && state.met !== 'mem' && D.maxTime) { score[l].log += Math.log(Math.max(D.maxTime / best, 1)); score[l].n++; score[l].slow++; }
+    });
+  });
+  const scored = langs.filter(([l]) => score[l].n).map(([l, name]) => ({l, name, g: Math.exp(score[l].log / score[l].n), cnt: score[l].n, slow: score[l].slow})).sort((a, b) => a.g - b.g);
+  const fmtG = (x, d = 2) => '×' + x.g.toFixed(d).replace('.', ',');
   const label = state.tbl === 'multi' ? 'multi-thread' : 'mono-thread';
-  document.getElementById('title').textContent = rankedRows
-    ? `${wins[0][0]} arrive premier sur ${wins[0][1]} des ${counted}` + (state.met === 'wall' ? '' : state.met === 'cpu' ? ' en temps CPU' : ' en mémoire')
-    : (rows.length ? 'Aucun benchmark classé ' : 'Aucun résultat ') + label;
+  const metWord = state.met === 'wall' ? 'temps' : state.met === 'cpu' ? 'temps CPU' : 'mémoire';
+  const top = scored.filter(x => fmtG(x) === fmtG(scored[0] || {g: 0}));
+  document.getElementById('title').textContent = scored.length
+    ? `${top.map(x => x.name).join(' et ')} ${top.length > 1 ? 'sont' : 'est'} ${state.met === 'mem' ? 'le plus économe' : 'le plus rapide'} : ${fmtG(scored[0])}`
+    : 'Aucun résultat ' + label;
   document.getElementById('gridh').textContent = m.h;
-  document.getElementById('podh').textContent = `Places sur le podium, ${counted}`;
-  const order = langs.slice().sort((a, b) => { const x = tally[a[0]], y = tally[b[0]]; return y.c1 - x.c1 || y.c2 - x.c2 || y.c3 - x.c3; });
-  document.getElementById('pod').innerHTML = order.map(([l, n]) => {
-    const t = tally[l], w = k => (100 * t[k] / Math.max(rankedRows, 1)).toFixed(2) + '%';
-    return `<div class="r"><span>${esc(n)}</span><div class="bar"><i class="c1" style="width:${w('c1')}"></i><i class="c2" style="width:${w('c2')}"></i><i class="c3" style="width:${w('c3')}"></i></div><span class="n">${t.c1} · ${t.c2} · ${t.c3}</span></div>`;
+  document.getElementById('podh').textContent = `Score par langage, ${metWord}`;
+  renderFooter(rows, metWord);
+  document.getElementById('pod').innerHTML = scored.map(x => {
+    const tip = `${x.name} : ${fmtG(x, 3)} sur ${x.cnt} benchmark${x.cnt > 1 ? 's' : ''}` + (x.slow ? `, dont ${x.slow} écarté${x.slow > 1 ? 's' : ''} (plus de ${D.maxTime} s) compté${x.slow > 1 ? 's' : ''} ${D.maxTime} s : score minimal` : '');
+    const cls = x === scored[0] || fmtG(x) === fmtG(scored[0]) ? 'c1' : x === scored[scored.length - 1] ? 'cl' : 'c2';
+    return `<div class="r" title="${esc(tip)}"><span>${esc(x.name)}</span><div class="bar"><i class="${cls}" style="width:${(100 / x.g).toFixed(2)}%"></i></div><span class="n">${x.slow ? '≥ ' : ''}${fmtG(x)}</span></div>`;
   }).join('');
   const head = `<thead><tr><th>Benchmark</th>${langs.map(([l, n]) => { const tip = langTip(l, n); return tip ? `<th title="${esc(tip)}"><span class="tip">${esc(n)}</span></th>` : `<th>${esc(n)}</th>`; }).join('')}</tr></thead>`;
   const body = rows.map((r, i) => {
@@ -240,7 +282,7 @@ function render() {
         ps.map(p => `<tr${p.excluded || (p.foreign && p.foreign.pct > FOREIGN_MAX) ? ' class="excl"' : ''}><td>${progName(p)}${p.note ? ` <span class="tip" title="${esc(p.note)}">†</span>` : ''}${p.excluded || (p.foreign && p.foreign.pct > FOREIGN_MAX) ? ` <span class="tip" title="${esc(p.excluded || foreignTip(p.foreign))}">hors classement</span>` : ''}</td><td>${p.wall.toFixed(3)} s</td><td>${p.cpu.toFixed(3)} s</td><td>${p.mem.toFixed(1)} Mio</td><td${p.foreign ? ` title="${esc(foreignTip(p.foreign))}"` : ''}>${p.foreign ? p.foreign.pct.toFixed(1) + ' %' : '–'}</td><td>${p.runs - p.failed}/${p.runs}</td><td>${srcLink(p)}</td></tr>`).join('')
       }${r.slow.map(s => `<tr><td>${esc(s.name)}</td><td colspan="6">écarté : échec ou plus de ${D.maxTime} s</td></tr>`).join('')}</tbody></table></td></tr>`;
     }
-    return `<tr class="row" tabindex="0" data-k="${esc(key)}" aria-expanded="${open}"><td><b>${esc(r.algo)}</b><small>${esc(r.size)}${r.stdoutSha256 ? ' · sortie vérifiée' : ''}${Object.values(c).some(x => x.rank > 0) ? '' : ' · non classé'}</small></td>${tds}</tr>${det}`;
+    return `<tr class="row" tabindex="0" data-k="${esc(key)}" aria-expanded="${open}"><td><b>${esc(r.algo)}</b><small>${esc(r.size)}${r.stdoutSha256 ? ' · sortie vérifiée' : ''}</small></td>${tds}</tr>${det}`;
   }).join('');
   document.getElementById('t').innerHTML = head + '<tbody>' + body + '</tbody>';
   for (const g of ['tbl', 'met']) for (const b of document.querySelectorAll(`#${g} button`)) b.setAttribute('aria-pressed', b.dataset.v === state[g]);
@@ -250,12 +292,11 @@ function render() {
 function facts() {
 const counts = Object.values(D.tables).flat().flatMap(r => r.programs.map(p => p.runs));
 const minRuns = Math.min(...counts), maxRuns = Math.max(...counts);
-const samples = counts.length === 0 ? 'aucune exécution enregistrée' : minRuns === maxRuns
-  ? `${minRuns} exécution(s) par programme` : `${minRuns} à ${maxRuns} exécutions selon le programme`;
-const cpu = D.cpu ? `BENCH_CPU=${D.cpu} (budget demandé)` : 'budget CPU non renseigné';
+const samples = counts.length === 0 ? '' : `médianes de ${minRuns === maxRuns ? minRuns : `${minRuns} à ${maxRuns}`} exécutions (hyperfine)`;
+const cpu = D.cpu ? `${D.cpu} cœurs en multi-thread` : '';
 document.getElementById('ver').classList.toggle('past', !!sel.tag);
 document.getElementById('old').textContent = sel.tag ? `Vous regardez le rapport du tag ${sel.tag}` + (sel.tagDate ? ` (${sel.tagDate})` : '') + ', pas les derniers résultats.' : '';
-document.getElementById('facts').textContent = `${D.model}, ${cpu}. Dernier fichier de résultats : ${D.date}. Hyperfine : ${samples}. Les cellules affichent des médianes.`;
+document.getElementById('facts').textContent = [D.model, cpu, D.date && `résultats du ${D.date}`, samples].filter(Boolean).join(' · ');
 }
 const pick = document.getElementById('pick');
 // One pill: the version alone, or, when git tags were embedded, a select of the versions styled as the pill.

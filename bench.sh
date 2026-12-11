@@ -13,6 +13,13 @@
 #                                    time spent in libraries not written in its language
 #                                    (foreign.py; report.py ranks none above FOREIGN_MAX = 50 %)
 #
+# The algorithms are the directories of algos/. Below, ALGO stands for algos/ALGO.
+# Layout of an algorithm: ALGO/single/<lang>/ holds the program of the single-thread table in
+# each language (the plain algorithm of ALGO/single/README.md, label <lang>-single), and
+# ALGO/multi/<label>/ every other program (label = directory name, language = its first word:
+# multi/rust-7 -> rust-7, multi/tenor-threads -> tenor). One directory per program, with its
+# optional build files: build (C), libs (Zig), nimflags, require (Go), packages (C#), maven (Java).
+#
 # Every implementation compiled into ALGO/bin/ comes with ALGO/bin/LABEL.run, the command
 # line that starts it (without arguments); bench and check only read those files.
 #
@@ -20,7 +27,7 @@
 # labels, e.g. '^(tenor|rust-7)$'), HYPERFINE_OPTS, JAVA_OPTS, TENORC (default tenorc),
 # BENCH_CPU (number of threads of every program, see below), BENCH_PIN (0: no pinning),
 # TABLE (multi or single: only that table), ARGS_SINGLE (size of the single-thread table),
-# MAX_TIME (seconds, default 5: slower implementations are left out of a table),
+# MAX_TIME (seconds, default 60: slower implementations are left out of a table),
 # TENOR_VT_STACK_RESERVE (default 512K, see below).
 #
 # BENCH_CPU=N: every multithreaded program reads BENCH_CPU in place of its processor count;
@@ -31,6 +38,7 @@
 set -uo pipefail
 
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+ALGOS_DIR=$ROOT/algos
 TENORC=${TENORC:-tenorc}
 # Stack reserve of each Tenor virtual thread: 512K (the smallest accepted) in place of 1M. The
 # runtime can make part of each stack resident; the RSS and timing effects depend on the target.
@@ -57,9 +65,9 @@ FAILED=()
 
 list_algos() {
     local d
-    for d in "$ROOT"/*/; do
+    for d in "$ALGOS_DIR"/*/; do
         d=${d%/}
-        compgen -G "$d/reference*" >/dev/null && [[ -d $d/src ]] && basename "$d"
+        [[ -d $d/multi || -d $d/single ]] && basename "$d"
     done
 }
 
@@ -103,28 +111,35 @@ write_run() { # label command...
     printf '%s\n' "$*" >"$BIN/$label.run"
 }
 
-# Label of a reference file: fasta-clang-3.c -> 3, fasta_nim_1.nim -> 1, binarytrees.c -> "".
-variant_of() { # file, lang-word
-    local base=${1##*/}; base=${base%.*}
-    base=${base#"$ALGO"}; base=${base#[-_]}
-    base=${base#"$2"}; base=${base#[-_]}
-    printf '%s' "$base"
+# Prints "directory<TAB>label" for every program of a language: single/LANG (label LANG-single),
+# then multi/LANG and multi/LANG-* (label = directory name).
+programs_of() { # lang
+    local d
+    for d in "$ALGO_DIR/single/$1" "$ALGO_DIR/multi/$1" "$ALGO_DIR/multi/$1"-*; do
+        [[ -d $d ]] || continue
+        if [[ $d == "$ALGO_DIR/single/"* ]]; then printf '%s\t%s\n' "$d" "$1-single"
+        else printf '%s\t%s\n' "$d" "${d##*/}"; fi
+    done
 }
-label_for() { local v; v=$(variant_of "$2" "$3"); printf '%s%s' "$1" "${v:+-$v}"; }
+
+# The source file of a one-file program: the only *.EXT of its directory.
+source_in() { # dir ext
+    local f=("$1"/*."$2")
+    [[ -f ${f[0]} && ${#f[@]} -eq 1 ]] || return 1
+    printf '%s' "${f[0]}"
+}
 
 # ---------------------------------------------------------------------------- Tenor
 build_tenor() {
     have "$TENORC" || { skip tenor "tenorc not found"; return; }
     local dir label exe
-    for dir in "$ALGO_DIR"/src "$ALGO_DIR"/src-*; do
-        [[ -d $dir ]] || continue
-        label=tenor; [[ ${dir##*/} == src-* ]] && label="tenor-${dir##*/src-}"
+    while IFS=$'\t' read -r dir label; do
         exe="$BIN/$label"
-        if run_logged "$label" "$TENORC" --backend=llvm --opt-level=2 --target-cpu=native \
+        if run_logged "$label" "$TENORC" --backend=llvm --opt-level=3 --target-cpu=native \
             --codegen-units=1 -o "$exe" "$dir"; then
-            write_run "$label" "$exe"; ok "$label" "opt-level 2, target-cpu native"
+            write_run "$label" "$exe"; ok "$label" "opt-level 3, target-cpu native"
         fi
-    done
+    done < <(programs_of tenor)
 }
 
 # ---------------------------------------------------------------------------- C
@@ -140,9 +155,10 @@ linux_c_command() { # build-file src exe
         -e 's/ -DAPR_DECLARE_STATIC//' \
         -e 's/ -l(ws2_32|rpcrt4|mswsock|psapi|omp)\b//g' \
         -e 's/ -static\b//' <<<"$cmd")
-    # A program of a "clang" page of the Benchmarks Game is measured there with clang: its Windows
-    # recipe may name gcc, which vectorizes some of them much less (mandelbrot #9: 2.8x slower).
-    [[ ${2##*/} == *-clang-* ]] && cmd=${cmd/#gcc /clang }
+    # Every C program here comes from a "clang" page of the Benchmarks Game, measured there with
+    # clang: its Windows recipe may name gcc, which vectorizes some of them much less (mandelbrot
+    # #9: 2.8x slower).
+    cmd=${cmd/#gcc /clang }
     if [[ $cmd == *-lapr-1* ]]; then
         cmd="$cmd $(pkg-config --cflags --libs apr-1 2>/dev/null)"
     fi
@@ -150,17 +166,11 @@ linux_c_command() { # build-file src exe
 }
 
 build_c() {
-    local src build label exe cmd
-    for src in "$ALGO_DIR"/reference/*.c; do
-        [[ -f $src ]] || continue
-        label=$(label_for c "$src" clang)
-        label=${label/c-gcc-/c-}
-        # A bare .c without .build nor threads is a simple single-threaded baseline (as src-single).
-        if [[ ! -f ${src%.c}.build && $label != *-single ]] && ! grep -q -E 'pthread|omp' "$src"; then
-            label="$label-single"
-        fi
+    local dir src build label exe cmd
+    while IFS=$'\t' read -r dir label; do
+        src=$(source_in "$dir" c) || { fail "$label" "expected one .c file in ${dir#"$ROOT"/}"; continue; }
         exe="$BIN/$label"
-        build=${src%.c}.build
+        build=$dir/build
         if [[ -f $build ]]; then
             cmd=$(linux_c_command "$build" "$src" "$exe")
         else
@@ -176,17 +186,15 @@ build_c() {
         if run_logged "$label" bash -c "$cmd"; then
             write_run "$label" "$exe"; ok "$label" "${cmd%% *} -O3 -march=native"
         fi
-    done
+    done < <(programs_of c)
 }
 
 # ---------------------------------------------------------------------------- Rust
 build_rust() {
     local crate label name toolchain
-    for crate in "$ALGO_DIR"/reference-rust/*/; do
-        crate=${crate%/}
-        [[ -f $crate/Cargo.toml ]] || continue
+    while IFS=$'\t' read -r crate label; do
+        [[ -f $crate/Cargo.toml ]] || { fail "$label" "no Cargo.toml in ${crate#"$ROOT"/}"; continue; }
         have cargo || { skip rust "cargo not found"; return; }
-        label="rust-$(variant_of "$crate" rust)"; [[ $label == rust- ]] && label=rust
         name=$(sed -nE 's/^name *= *"([^"]+)".*/\1/p' "$crate/Cargo.toml" | head -n1)
         toolchain=()
         # A pinned toolchain (pidigits: windows-gnu) does not exist here: use the default one.
@@ -203,17 +211,16 @@ build_rust() {
             cp "$crate/target/release/$name" "$BIN/$label"
             write_run "$label" "$BIN/$label"; ok "$label" "release, lto fat, target-cpu native"
         fi
-    done
+    done < <(programs_of rust)
 }
 
 # ---------------------------------------------------------------------------- Go
 build_go() {
-    local src label req mod
-    for src in "$ALGO_DIR"/reference-go/*.go; do
-        [[ -f $src ]] || continue
+    local dir src label req mod
+    while IFS=$'\t' read -r dir label; do
         have go || { skip go "go not found"; return; }
-        label=$(label_for go "$src" go)
-        req=${src%.go}.require
+        src=$(source_in "$dir" go) || { fail "$label" "expected one .go file in ${dir#"$ROOT"/}"; continue; }
+        req=$dir/require
         mod="$BIN/.go-$label"
         rm -rf "$mod"; mkdir -p "$mod"
         cp "$src" "$mod/main.go"
@@ -233,19 +240,18 @@ build_go() {
         else
             report_failure "$label" "$BIN/$label.log"
         fi
-    done
+    done < <(programs_of go)
 }
 
 # ---------------------------------------------------------------------------- Zig
 build_zig() {
-    local src label libs
-    for src in "$ALGO_DIR"/reference-zig/*.zig; do
-        [[ -f $src ]] || continue
+    local dir src label libs
+    while IFS=$'\t' read -r dir label; do
         have zig || { skip zig "zig not found"; return; }
-        label=$(label_for zig "$src" zig)
+        src=$(source_in "$dir" zig) || { fail "$label" "expected one .zig file in ${dir#"$ROOT"/}"; continue; }
         libs=(-lc)
-        if [[ -f ${src%.zig}.libs ]]; then
-            while read -r l; do [[ -n $l ]] && libs+=("-l$l"); done <"${src%.zig}.libs"
+        if [[ -f $dir/libs ]]; then
+            while read -r l; do [[ -n $l ]] && libs+=("-l$l"); done <"$dir/libs"
         fi
         if run_logged "$label" zig build-exe -O ReleaseFast -mcpu=native "${libs[@]}" \
             --cache-dir "$BIN/.zig-cache" --global-cache-dir "$BIN/.zig-cache" \
@@ -253,43 +259,40 @@ build_zig() {
             rm -f "$BIN/$label.o"
             write_run "$label" "$BIN/$label"; ok "$label" "ReleaseFast, mcpu native"
         fi
-    done
+    done < <(programs_of zig)
 }
 
 # ---------------------------------------------------------------------------- Nim
 build_nim() {
-    local src label flags
-    for src in "$ALGO_DIR"/reference-nim/*.nim; do
-        [[ -f $src ]] || continue
+    local dir src label flags
+    while IFS=$'\t' read -r dir label; do
         have nim || { skip nim "nim not found"; return; }
-        label=$(label_for nim "$src" nim)
-        label=${label//_/-}   # a Nim module name has no hyphen: fasta_nim_jump_single -> nim-jump-single
+        src=$(source_in "$dir" nim) || { fail "$label" "expected one .nim file in ${dir#"$ROOT"/}"; continue; }
         flags=()
-        if [[ -f ${src%.nim}.nimflags ]]; then
-            while read -r f; do [[ -n $f ]] && flags+=("$f"); done <"${src%.nim}.nimflags"
+        if [[ -f $dir/nimflags ]]; then
+            while read -r f; do [[ -n $f ]] && flags+=("$f"); done <"$dir/nimflags"
         fi
         if run_logged "$label" nim c --hints:off --threads:on -d:danger --opt:speed \
             --passC:-march=native --passC:-ffp-contract=off --passC:-flto --passL:-flto \
             "${flags[@]}" --nimcache:"$BIN/.nim-$label" -o:"$BIN/$label" "$src"; then
             write_run "$label" "$BIN/$label"; ok "$label" "danger, march native, lto"
         fi
-    done
+    done < <(programs_of nim)
 }
 
 # ---------------------------------------------------------------------------- C#
 build_csharp() {
-    local src label proj tfm refs
-    for src in "$ALGO_DIR"/reference-csharp/*.cs; do
-        [[ -f $src ]] || continue
+    local dir src label proj tfm refs
+    while IFS=$'\t' read -r dir label; do
         have dotnet && dotnet --list-sdks 2>/dev/null | grep -q . || { skip csharp "no .NET SDK (runtime only)"; return; }
-        label=$(label_for csharp "$src" csharp)
+        src=$(source_in "$dir" cs) || { fail "$label" "expected one .cs file in ${dir#"$ROOT"/}"; continue; }
         proj="$BIN/.cs-$label"
         tfm="net$(dotnet --list-sdks | tail -n1 | cut -d. -f1)"; tfm="$tfm.0"
         refs=
-        if [[ -f ${src%.cs}.packages ]]; then
+        if [[ -f $dir/packages ]]; then
             while read -r p v; do
                 [[ -n $p ]] && refs+="    <PackageReference Include=\"$p\" Version=\"$v\" />"$'\n'
-            done <"${src%.cs}.packages"
+            done <"$dir/packages"
         fi
         rm -rf "$proj"; mkdir -p "$proj"
         cp "$src" "$proj/Program.cs"
@@ -316,26 +319,24 @@ EOF
         if run_logged "$label" dotnet build "$proj/bench.csproj" -c Release -o "$proj/out" --nologo -v q; then
             write_run "$label" "$proj/out/$label"; ok "$label" "Release, TieredPGO"
         fi
-    done
+    done < <(programs_of csharp)
 }
 
 # ---------------------------------------------------------------------------- Java
 build_java() {
-    local src label cls out cp
-    for src in "$ALGO_DIR"/reference-java/*.java; do
-        [[ -f $src ]] || continue
+    local dir src label cls out cp
+    while IFS=$'\t' read -r dir label; do
         have javac || { skip java "javac not found"; return; }
-        label=$(label_for java "$src" java)
-        [[ $label == java-ZstdBench ]] && label=java
+        src=$(source_in "$dir" java) || { fail "$label" "expected one .java file in ${dir#"$ROOT"/}"; continue; }
         cls=$(grep -m1 -oE '^\s*(public\s+)?(final\s+)?class\s+\w+' "$src" | awk '{print $NF}')
         out="$BIN/.java-$label"
         rm -rf "$out"; mkdir -p "$out/classes" "$out/lib"
         cp "$src" "$out/$cls.java"
-        if [[ -f ${src%.java}.maven ]]; then
+        if [[ -f $dir/maven ]]; then
             while read -r art; do
                 [[ -n $art ]] || continue
                 run_logged "$label" mvn -q dependency:copy -Dartifact="$art" -DoutputDirectory="$out/lib" || continue 2
-            done <"${src%.java}.maven"
+            done <"$dir/maven"
         fi
         cp="$out/classes"
         for j in "$out"/lib/*.jar; do [[ -f $j ]] && cp+=":$j"; done
@@ -343,16 +344,14 @@ build_java() {
             write_run "$label" "java $JAVA_OPTS --sun-misc-unsafe-memory-access=allow -cp $cp $cls"
             ok "$label" "JIT (C2)"
         fi
-    done
+    done < <(programs_of java)
 }
 
 # ---------------------------------------------------------------------------- Python
 build_python() {
-    local src label
-    for src in "$ALGO_DIR"/reference-python/*.py; do
-        [[ -f $src ]] || continue
-        label=$(label_for python "$src" python)
-        [[ $label == python-zstd_bench ]] && label=python
+    local dir src label
+    while IFS=$'\t' read -r dir label; do
+        src=$(source_in "$dir" py) || { fail "$label" "expected one .py file in ${dir#"$ROOT"/}"; continue; }
         # Python 3.14 starts multiprocessing workers with forkserver on Linux; these programs
         # (Benchmarks Game) expect fork, the default until 3.13: their shared locks break otherwise.
         cat >"$BIN/.python-fork.py" <<'EOF'
@@ -362,13 +361,13 @@ sys.argv = sys.argv[1:]
 runpy.run_path(sys.argv[0], run_name="__main__")
 EOF
         write_run "$label" "python3 -I $BIN/.python-fork.py $src"; ok "$label" "interpreted, multiprocessing fork"
-    done
+    done < <(programs_of python)
 }
 
 cmd_build() {
     local a
     for a in "$@"; do
-        ALGO=$a ALGO_DIR="$ROOT/$a" BIN="$ROOT/$a/bin"
+        ALGO=$a ALGO_DIR="$ALGOS_DIR/$a" BIN="$ALGOS_DIR/$a/bin"
         [[ -d $ALGO_DIR ]] || { log "${RED}unknown algorithm: $a${RST}"; FAILED+=("$a"); continue; }
         mkdir -p "$BIN"
         rm -f "$BIN"/*.run
@@ -438,7 +437,7 @@ setup_cpu() {
 
 setup_algo() {
     ALGO=${1:?algorithm missing (make bench ALGO=fasta)}
-    ALGO_DIR="$ROOT/$ALGO" BIN="$ROOT/$ALGO/bin"
+    ALGO_DIR="$ALGOS_DIR/$ALGO" BIN="$ALGOS_DIR/$ALGO/bin"
     [[ -d $ALGO_DIR ]] || { log "unknown algorithm: $ALGO"; exit 2; }
     compgen -G "$BIN/*.run" >/dev/null || { log "nothing built for $ALGO: run make build ALGO=$ALGO"; exit 2; }
     INPUT=; [[ -f $ALGO_DIR/input.txt ]] && INPUT=$ALGO_DIR/input.txt
@@ -480,7 +479,7 @@ cmd_check() {
 
 # ---------------------------------------------------------------------------- sizes
 SIZES_FILE="$ROOT/bench-sizes.txt"
-MAX_TIME=${MAX_TIME:-5}   # seconds: implementations slower than this on a table's size are left out
+MAX_TIME=${MAX_TIME:-60}   # seconds: implementations slower than this on a table's size are left out
 TABLE=${TABLE:-}          # multi or single: only that table
 
 # Ladder of sizes tried by calibrate, smallest first (stdin algorithms: N of the fasta input).
@@ -529,7 +528,7 @@ runs_of_table() {
 fasta_input() {
     local n=$1 file="$BIN/input-$1.txt" gen f
     if [[ ! -s $file ]]; then
-        for f in "$ROOT"/fasta/bin/{c-3,rust-7,tenor}.run "$ROOT"/fasta/bin/*.run; do
+        for f in "$ALGOS_DIR"/fasta/bin/{c-single,rust-single}.run "$ALGOS_DIR"/fasta/bin/*.run; do
             [[ -f $f ]] && { gen=$(<"$f"); break; }
         done
         [[ -n ${gen:-} ]] || { log "fasta is not built: make build ALGO=fasta"; exit 2; }

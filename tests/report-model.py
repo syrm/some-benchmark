@@ -12,7 +12,7 @@ with tempfile.TemporaryDirectory() as tmp:
     dest = Path(tmp)
     for name in ('report.py', 'report.template.html'):
         shutil.copy(root / name, dest)
-    result = dest / 'revcomp/bin/results.json'
+    result = dest / 'algos/revcomp/bin/results.json'
     result.parent.mkdir(parents=True)
     result.write_text('{"results":[]}')
     for expected in ('modèle CPU non renseigné', 'test CPU'):
