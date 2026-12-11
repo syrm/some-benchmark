@@ -116,11 +116,18 @@ try { Object.assign(state, JSON.parse(localStorage.getItem('bench-report') || '{
 // precedence over 2nd or 3rd. A language whose programs were all left out (> MAX_TIME) is last.
 // A ranking requires three comparable, successfully measured languages.
 const MIN_LANGS = 3;
+// A program spending more than FOREIGN_MAX % of its CPU time in libraries of other languages
+// (bench.sh foreign) measures those libraries, not its language: it is not ranked.
+const FOREIGN_MAX = 50;
+const foreignTip = f => `${f.pct.toFixed(1)} % du temps CPU dans des bibliothèques d'autres langages` +
+  (Object.keys(f.libs).length ? ' : ' + Object.entries(f.libs).sort((a, b) => b[1] - a[1]).map(([k, v]) => `${k} ${v.toFixed(1)} %`).join(', ') : '') +
+  (f.unknown >= 1 ? ` (${f.unknown.toFixed(1)} % non attribué)` : '');
 function rank(row, met) {
   const m = METRIC[met], cells = {}, excluded = [];
   for (const p of row.programs) {
     const v = p[met];
     const reason = p.excluded ? p.excluded // report-exclude.txt
+      : p.foreign && p.foreign.pct > FOREIGN_MAX ? foreignTip(p.foreign)
       : row.algo === 'zstd' && p.name === 'java'
       ? p.note || 'Niveau 1 non pris en charge'
       : !p.runs || p.failed || !Number.isFinite(v) ? 'Mesures manquantes ou en échec' : '';
@@ -229,9 +236,9 @@ function render() {
     let det = '';
     if (open) {
       const ps = r.programs.slice().sort((a, b) => a[state.met] - b[state.met]);
-      det = `<tr class="det"><td colspan="${langs.length + 1}"><table><thead><tr><th>Programme</th><th>Temps réel</th><th>Temps CPU</th><th>Mémoire</th><th>Exécutions</th><th></th></tr></thead><tbody>${
-        ps.map(p => `<tr${p.excluded ? ' class="excl"' : ''}><td>${progName(p)}${p.note ? ` <span class="tip" title="${esc(p.note)}">†</span>` : ''}${p.excluded ? ` <span class="tip" title="${esc(p.excluded)}">hors classement</span>` : ''}</td><td>${p.wall.toFixed(3)} s</td><td>${p.cpu.toFixed(3)} s</td><td>${p.mem.toFixed(1)} Mio</td><td>${p.runs - p.failed}/${p.runs}</td><td>${srcLink(p)}</td></tr>`).join('')
-      }${r.slow.map(s => `<tr><td>${esc(s.name)}</td><td colspan="5">écarté : échec ou plus de ${D.maxTime} s</td></tr>`).join('')}</tbody></table></td></tr>`;
+      det = `<tr class="det"><td colspan="${langs.length + 1}"><table><thead><tr><th>Programme</th><th>Temps réel</th><th>Temps CPU</th><th>Mémoire</th><th title="Part du temps CPU passée dans des bibliothèques écrites dans un autre langage (perf, make foreign) ; au-delà de ${FOREIGN_MAX} %, hors classement">Libs ext.</th><th>Exécutions</th><th></th></tr></thead><tbody>${
+        ps.map(p => `<tr${p.excluded || (p.foreign && p.foreign.pct > FOREIGN_MAX) ? ' class="excl"' : ''}><td>${progName(p)}${p.note ? ` <span class="tip" title="${esc(p.note)}">†</span>` : ''}${p.excluded || (p.foreign && p.foreign.pct > FOREIGN_MAX) ? ` <span class="tip" title="${esc(p.excluded || foreignTip(p.foreign))}">hors classement</span>` : ''}</td><td>${p.wall.toFixed(3)} s</td><td>${p.cpu.toFixed(3)} s</td><td>${p.mem.toFixed(1)} Mio</td><td${p.foreign ? ` title="${esc(foreignTip(p.foreign))}"` : ''}>${p.foreign ? p.foreign.pct.toFixed(1) + ' %' : '–'}</td><td>${p.runs - p.failed}/${p.runs}</td><td>${srcLink(p)}</td></tr>`).join('')
+      }${r.slow.map(s => `<tr><td>${esc(s.name)}</td><td colspan="6">écarté : échec ou plus de ${D.maxTime} s</td></tr>`).join('')}</tbody></table></td></tr>`;
     }
     return `<tr class="row" tabindex="0" data-k="${esc(key)}" aria-expanded="${open}"><td><b>${esc(r.algo)}</b><small>${esc(r.size)}${r.stdoutSha256 ? ' · sortie vérifiée' : ''}${Object.values(c).some(x => x.rank > 0) ? '' : ' · non classé'}</small></td>${tds}</tr>${det}`;
   }).join('');

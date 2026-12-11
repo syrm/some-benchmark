@@ -7,7 +7,7 @@ import collections, io, json, os, pathlib, re, shlex, subprocess, sys, tarfile, 
 
 ROOT = pathlib.Path(__file__).resolve().parent
 # Version of the report, shown on the page.
-VERSION = '1.3'
+VERSION = '1.4'
 CPU = sys.argv[1] if len(sys.argv) > 1 and sys.argv[1] else ''
 OUT = ROOT / (sys.argv[2] if len(sys.argv) > 2 else 'report.html')
 SUFFIX = f'-cpu{CPU}' if CPU else ''
@@ -351,6 +351,18 @@ for r in multi + single:
             p['note'] = notes[(r['algo'], p['name'])]
         if (r['algo'], p['name']) in excluded:
             p['excluded'] = excluded[(r['algo'], p['name'])]
+
+# Share of the CPU time spent in libraries of other languages (bench.sh foreign, perf).
+for r in multi + single:
+    f = ROOT / r['algo'] / 'bin' / 'foreign.json'
+    try:
+        shares = json.loads(f.read_text()) if f.exists() else {}
+    except ValueError:
+        shares = {}
+    for p in r['programs']:
+        if p['name'] in shares:
+            s = shares[p['name']]
+            p['foreign'] = {'pct': s['foreign'], 'unknown': s['unknown'], 'libs': s['libs']}
 
 data['langInfo'] = lang_info(multi + single)
 for p in (p for r in multi + single for p in r['programs']):
