@@ -136,6 +136,9 @@ linux_c_command() { # build-file src exe
         -e 's/ -DAPR_DECLARE_STATIC//' \
         -e 's/ -l(ws2_32|rpcrt4|mswsock|psapi|omp)\b//g' \
         -e 's/ -static\b//' <<<"$cmd")
+    # A program of a "clang" page of the Benchmarks Game is measured there with clang: its Windows
+    # recipe may name gcc, which vectorizes some of them much less (mandelbrot #9: 2.8x slower).
+    [[ ${2##*/} == *-clang-* ]] && cmd=${cmd/#gcc /clang }
     if [[ $cmd == *-lapr-1* ]]; then
         cmd="$cmd $(pkg-config --cflags --libs apr-1 2>/dev/null)"
     fi
