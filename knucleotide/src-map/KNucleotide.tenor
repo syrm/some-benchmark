@@ -1,0 +1,223 @@
+import tenor.io.IOException;
+import tenor.math.Numbers;
+import tenor.util.*;
+import tenor.util.concurrent.AtomicInt32;
+
+/**
+ * Benchmarks Game k-nucleotide with the standard hash table of Tenor (tenor.util.HashMap), the
+ * algorithm of the Benchmarks Game programs (C #1, Rust #7...): sequence THREE is read and coded on
+ * two bits per nucleotide (one byte each), then each of the seven k-nucleotide lengths (18, 12, 6,
+ * 4, 3, 2, 1, the longest first) is a task that counts all the k-mers of the sequence in its own
+ * HashMap<int64, int32> (merge adds one occurrence); BENCH_CPU threads (at most seven) take the
+ * tasks from an atomic counter. The main thread formats the frequencies and the counts.
+ * The program of src/ splits the sequence among the threads and counts in a hash table of its own.
+ */
+public class KNucleotide {
+    static final int32[] LENGTHS = [18, 12, 6, 4, 3, 2, 1];
+
+    /** 2-bit code of a nucleotide: a 0, c 1, t 2, g 3 (bits 1 and 2 of its ASCII code). */
+    static int64 code(uint8 c) {
+        return (int64) ((c >> 1) & 3);
+    }
+
+    static int64 encode(String nucleotides) {
+        uint8[] b = nucleotides.toUtf8();
+        int64 key = 0;
+        for (uint64 i = 0; i < b.length; i = i + 1) {
+            key = (key << 2) | code(b[i]);
+        }
+        return key;
+    }
+
+    static String decode(int64 key, int32 k) {
+        String letters = "ACTG";
+        StringBuilder b = new StringBuilder();
+        for (int32 i = 0; i < k; i = i + 1) {
+            b.append(letters.charAt((uint64) ((key >> (2 * (k - 1 - i))) & 3)));
+        }
+        return b.toString();
+    }
+
+    /** 100 * count / total in single precision, as the C and Rust programs compute it. */
+    static fp32 percent(int32 count, int64 total) {
+        fp32 hundred = 100.0;
+        return hundred * (fp32) count / (fp32) total;
+    }
+
+    /** Adds the counts of an entry; merges one occurrence into the table. */
+    static final class Sum implements BiFunction<int32, int32, int32> {
+        Sum() {
+        }
+
+        public int32 apply(int32 current, int32 added) {
+            return current + added;
+        }
+    }
+
+    /** Counts of all the k-mers of codes, k from LENGTHS; the threads take the lengths in turn. */
+    static final class Counter implements Runnable {
+        final uint8[] codes;
+        final uint64 length;
+        final AtomicInt32 next;
+        final Map<int64, int32>[] tables;
+
+        Counter(uint8[] codes, uint64 length, AtomicInt32 next, Map<int64, int32>[] tables) {
+            this.codes = codes;
+            this.length = length;
+            this.next = next;
+            this.tables = tables;
+        }
+
+        public void run() {
+            Sum sum = new Sum();
+            while (true) {
+                int32 task = next.getAndAdd(1);
+                if (task >= (int32) LENGTHS.length) {
+                    return;
+                }
+                int32 k = LENGTHS[(uint64) task];
+                Map<int64, int32> table = new HashMap<int64, int32>(Equalities.forInt64());
+                int64 one = 1;
+                int64 keyMask = (one << (2 * k)) - one;
+                int64 key = 0;
+                for (uint64 i = 0; i < length; i = i + 1) {
+                    key = ((key << 2) | (int64) codes[i]) & keyMask;
+                    if (i + 1 >= (uint64) k) {
+                        table.merge(key, 1, sum);
+                    }
+                }
+                tables[(uint64) task] = table;
+            }
+        }
+    }
+
+    /** Percentages of the k-nucleotides, by decreasing count then increasing key text. */
+    static String frequencies(Map<int64, int32> table, int32 k) {
+        uint64 n = (uint64) table.size();
+        String[] names = new String[n];
+        int32[] counts = new int32[n];
+        int64 total = 0;
+        uint64 idx = 0;
+        for (MapEntry<int64, int32> e : table.entriesView()) {
+            names[idx] = decode(e.getKey(), k);
+            counts[idx] = e.getValue();
+            total = total + (int64) e.getValue();
+            idx = idx + 1;
+        }
+        // Insertion sort: at most 16 entries.
+        for (uint64 i = 1; i < n; i = i + 1) {
+            uint64 j = i;
+            while (j > 0 and (counts[j - 1] < counts[j] or (counts[j - 1] == counts[j] and names[j - 1].compareTo(names[j]) > 0))) {
+                String tn = names[j];
+                names[j] = names[j - 1];
+                names[j - 1] = tn;
+                int32 tc = counts[j];
+                counts[j] = counts[j - 1];
+                counts[j - 1] = tc;
+                j = j - 1;
+            }
+        }
+        StringBuilder out = new StringBuilder();
+        for (uint64 i = 0; i < n; i = i + 1) {
+            out.append(names[i]).append(" ").append(Fixed.three((fp64) percent(counts[i], total))).append("\n");
+        }
+        return out.append("\n").toString();
+    }
+
+    /** The nucleotides of the sequence that follows the line starting with ">THREE", coded on two
+     * bits (one byte each). */
+    static uint8[] readThree() throws IOException {
+        uint8[] data = new uint8[1 << 16];
+        uint64 length = 0;
+        while (true) {
+            if (length == data.length) {
+                data = Arrays.copyOf(data, data.length * 2);
+            }
+            (uint64 n, boolean end) = System.in.read(data, length, data.length - length);
+            if (end) {
+                break;
+            }
+            length = length + n;
+        }
+        uint8[] marker = ">THREE".toUtf8();
+        uint64 start = 0;
+        boolean found = false;
+        uint64 i = 0;
+        while (i < length and (not found)) {
+            // i is the start of a line.
+            boolean match = i + marker.length <= length;
+            for (uint64 m = 0; match and m < marker.length; m = m + 1) {
+                match = data[i + m] == marker[m];
+            }
+            while (i < length and data[i] != 10) {
+                i = i + 1;
+            }
+            i = i + 1;
+            if (match) {
+                start = i;
+                found = true;
+            }
+        }
+        uint8[] codes = new uint8[length - (found ? start : length)];
+        uint64 count = 0;
+        for (uint64 p = start; found and p < length; p = p + 1) {
+            uint8 c = data[p];
+            if (c == 62) {
+                break; // '>': the next sequence
+            }
+            if (c != 10) {
+                codes[count] = (uint8) code(c);
+                count = count + 1;
+            }
+        }
+        return Arrays.copyOf(codes, count);
+    }
+
+    /** BENCH_CPU when it holds a positive number, else the logical processors available. */
+    static int32 processors() {
+        String value = System.getenv("BENCH_CPU");
+        if (value != None and (not value.isEmpty())) {
+            try {
+                int64 n = Numbers.parseInt64(value);
+                if (n > 0) {
+                    return (int32) n;
+                }
+            } catch (NumberFormatException e) {
+            }
+        }
+        return (int32) Runtime.getRuntime().availableProcessors();
+    }
+
+    public static void main(String[] args) throws IOException, InterruptedException {
+        uint8[] codes = readThree();
+        uint64 length = codes.length;
+        int32 threads = processors();
+        if (threads > (int32) LENGTHS.length) {
+            threads = (int32) LENGTHS.length;
+        }
+        if (threads < 1) {
+            threads = 1;
+        }
+        Map<int64, int32>[] tables = new Map<int64, int32>[LENGTHS.length];
+        AtomicInt32 next = new AtomicInt32(0);
+        Thread[] running = new Thread[(uint64) threads];
+        for (uint64 t = 0; t < (uint64) threads; t = t + 1) {
+            running[t] = new Thread(new Counter(codes, length, next, tables));
+            running[t].start();
+        }
+        for (uint64 t = 0; t < (uint64) threads; t = t + 1) {
+            running[t].join();
+        }
+
+        StringBuilder out = new StringBuilder();
+        out.append(frequencies(tables[6], 1));
+        out.append(frequencies(tables[5], 2));
+        String[] queries = ["GGT", "GGTA", "GGTATT", "GGTATTTTAATT", "GGTATTTTAATTTATAGT"];
+        uint64[] tasks = [4, 3, 2, 1, 0];
+        for (uint64 q = 0; q < queries.length; q = q + 1) {
+            out.append(tables[tasks[q]].getOrDefault(encode(queries[q]), 0)).append("\t").append(queries[q]).append("\n");
+        }
+        System.out.print(out.toString());
+        System.out.flush();
+    }
+}
