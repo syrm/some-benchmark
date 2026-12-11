@@ -1,3 +1,22 @@
 # Programs left out of the ranking of report.html (make report): one per line, "algo label: reason".
 # They stay in the details of their row, marked "hors classement" with the reason as tooltip.
 knucleotide tenor: table de hachage écrite dans le programme et séquence découpée entre les threads, alors que les autres langages utilisent la table de hachage de leur bibliothèque, une tâche par longueur de motif (algorithme du Benchmarks Game, celui de tenor-map).
+# Rule: SIMD written for one processor family (x86 intrinsics or assembly, without a fallback for the
+# others) does not run on macOS, Windows and Linux on at least three common processors (x86-64,
+# ARM64, RISC-V...): not ranked. The vectors of the language (Zig @Vector, Tenor vector<>) and the
+# vectorization by the compiler are portable and stay ranked.
+fannkuchredux c-6: SIMD x86 seulement (intrinsèques SSE4.1, sans repli pour ARM).
+fannkuchredux csharp-5: SIMD x86 seulement (System.Runtime.Intrinsics.X86 : Sse2, Ssse3, Sse41, sans repli pour ARM).
+fannkuchredux nim-1: SIMD x86 seulement (immintrin.h, sans repli pour ARM).
+fannkuchredux rust-6: SIMD x86 seulement (std::arch::x86_64, sans repli pour ARM).
+nbody c-9: SIMD x86 seulement (intrinsèques AVX, sans repli pour ARM).
+nbody csharp-9: SIMD x86 seulement (System.Runtime.Intrinsics.X86 : Avx, sans repli pour ARM).
+nbody nim-2: SIMD x86 seulement (immintrin.h, sans repli pour ARM).
+nbody rust-9: SIMD x86 seulement (std::arch::x86_64 AVX, sans repli pour ARM).
+mandelbrot nim-2: SIMD x86 seulement (immintrin.h AVX, sans repli pour ARM).
+revcomp c-7: SIMD x86 (SSE4.1) ; le code a un repli, mais immintrin.h est inclus sans condition, donc le programme ne compile pas sur ARM.
+revcomp csharp-9: SIMD x86 seulement (System.Runtime.Intrinsics.X86 : Avx, Sse2, Ssse3, sans repli pour ARM).
+revcomp nim-1: SIMD x86 seulement (immintrin.h, sans repli pour ARM).
+spectralnorm c-6: SIMD x86 seulement (intrinsèques SSE et AVX, sans repli pour ARM).
+spectralnorm csharp-5: SIMD x86 seulement (System.Runtime.Intrinsics.X86 : Sse2, sans repli pour ARM).
+spectralnorm nim-2: SIMD x86 seulement (immintrin.h, sans repli pour ARM).

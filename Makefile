@@ -30,7 +30,7 @@ BENCH_CPU ?= 8
 NATIVE_LANGS := tenor c rust zig nim
 export LANGS FILTER HYPERFINE_OPTS JAVA_OPTS BENCH_CPU BENCH_PIN TABLE ARGS_SINGLE MAX_TIME TENOR_VT_STACK_RESERVE
 
-.PHONY: build check bench bench-native calibrate report clean list $(addprefix build-,$(ALGOS))
+.PHONY: build check bench bench-native calibrate foreign report clean list $(addprefix build-,$(ALGOS))
 
 ifeq ($(ALGO),)
 build: $(addprefix build-,$(ALGOS))
@@ -54,6 +54,10 @@ bench-native:
 
 calibrate:
 	@./bench.sh calibrate $(ALGO)
+
+# Share of the CPU time of every program spent in libraries of other languages (perf), for report.
+foreign:
+	@./bench.sh foreign $(ALGO)
 
 # One HTML page of the last bench results of every algorithm (those of the current BENCH_CPU).
 report:

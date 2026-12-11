@@ -211,6 +211,22 @@ avec la note en infobulle, ainsi que son nom dans le détail de la ligne.
 un programme du classement de sa ligne : il ne peut plus être la cellule de son langage, mais reste
 dans le détail de la ligne, marqué « hors classement » avec la raison en infobulle. C'est le cas du
 `tenor` de knucleotide (table de hachage écrite dans le programme), comparé par `tenor-map`.
+Y sont aussi les programmes dont le SIMD est écrit pour une seule famille de processeurs
+(intrinsèques ou assembleur x86, sans repli pour les autres) : ils ne tournent pas sur macOS,
+Windows et Linux sur au moins trois processeurs courants (x86-64, ARM64, RISC-V…). Les vecteurs du
+langage (`@Vector` de Zig, `vector<>` de Tenor, `std::simd`) et la vectorisation par le compilateur
+sont portables et restent classés.
+
+**Part des bibliothèques d'autres langages.** `make foreign` (`bench.sh foreign`, script
+`foreign.py`) profile chaque programme avec `perf`, aux tailles, threads et épinglage du bench, et
+écrit dans `ALGO/bin/foreign.json` la part de son temps CPU (tous threads et processus fils) passée
+dans des bibliothèques écrites dans un autre langage : bibliothèques dynamiques (libc, libgmp,
+libzstd…) ou liées en statique (reconnues à leurs symboles, ou à leurs messages dans un binaire
+sans symboles). Le runtime du langage (JVM et code JIT, CLR, interpréteur CPython, runtime Go)
+compte comme le langage ; le noyau et les lanceurs du harnais ne comptent ni pour l'un ni pour
+l'autre ; les bibliothèques C ne sont pas étrangères à un programme C. Le rapport montre cette part
+dans le détail de chaque ligne (colonne « Libs ext. », répartition en infobulle) et met hors
+classement tout programme au-delà de 50 %. `perf` est nécessaire (`perf_event_paranoid` ≤ 2).
 
 **Options et code source.** Survoler le nom d'un langage affiche ses options de compilation
 (celles de la plupart de ses programmes, puis celles de certains seulement) et l'environnement

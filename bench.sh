@@ -8,6 +8,10 @@
 #                                    tables: multithreaded ones on the multi-thread size, the
 #                                    single-threaded ones on a smaller size (bench-sizes.txt)
 #   bench.sh calibrate [ALGO...]     recompute the sizes of bench-sizes.txt for this machine
+#   bench.sh foreign [ALGO...]       profile every implementation with perf, on the sizes of bench,
+#                                    and write into ALGO/bin/foreign.json the share of its CPU
+#                                    time spent in libraries not written in its language
+#                                    (foreign.py; report.py ranks none above FOREIGN_MAX = 50 %)
 #
 # Every implementation compiled into ALGO/bin/ comes with ALGO/bin/LABEL.run, the command
 # line that starts it (without arguments); bench and check only read those files.
@@ -700,6 +704,45 @@ cmd_calibrate() {
     done
 }
 
+# ---------------------------------------------------------------------------- foreign
+# Profiles one table with perf (one run each, sampled at 2999 Hz) and prints one JSON line a program.
+foreign_table() { # table size
+    local label cmd exe data
+    use_size "$2"
+    log "== foreign $ALGO, $1 ($SIZE_DESC$CPU_DESC)"
+    data=$(mktemp "$BIN/.perf.XXXXXX") || return 1
+    while IFS=$'\t' read -r label cmd; do
+        exe=${cmd%% *}; [[ $exe == */* ]] || exe=$(command -v "$exe" || echo "$exe")
+        # shellcheck disable=SC2086
+        if perf record -q -F 2999 -o "$data" -- "${RUN_PREFIX[@]}" timeout "$MAX_TIME" $cmd $RUN_ARGS \
+            <"$RUN_INPUT" >/dev/null 2>&1; then
+            python3 "$ROOT/foreign.py" "$label" "$data" "$exe" || log "$label: perf report failed"
+        else
+            log "${YEL}$label: left out (failed or slower than ${MAX_TIME}s)${RST}"
+        fi
+    done < <(runs_of_table "$1")
+    rm -f "$data"
+}
+
+cmd_foreign() {
+    have perf || { log "perf not found"; exit 2; }
+    local a lines
+    for a in "$@"; do
+        setup_algo "$a"
+        read_sizes
+        lines=$(
+            if [[ $SINGLE_LIST == all ]]; then
+                foreign_table all "$SIZE_MULTI"
+            else
+                [[ $SIZE_MULTI != - ]] && foreign_table multi "$SIZE_MULTI"
+                [[ $SIZE_SINGLE != - ]] && foreign_table single "$SIZE_SINGLE"
+            fi
+        )
+        # One object {label: {lang, foreign, kernel, unknown, libs}} for the algorithm.
+        python3 "$ROOT/foreign.py" merge "$BIN/foreign.json" <<<"$lines" || return 1
+    done
+}
+
 case ${1:-} in
     list)  list_algos ;;
     build) shift; (($#)) || set -- $(list_algos); cmd_build "$@" ;;
@@ -707,5 +750,6 @@ case ${1:-} in
     check-size) shift; (( $# == 3 )) || { log "usage: bench.sh check-size ALGO SIZE EXPECTED"; exit 2; }; cmd_check "$@" ;;
     bench) shift; cmd_bench "$@" ;;
     calibrate) shift; (($#)) || set -- $(list_algos); cmd_calibrate "$@" ;;
+    foreign) shift; (($#)) || set -- $(list_algos); cmd_foreign "$@" ;;
     *) sed -n '2,29p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
 esac
