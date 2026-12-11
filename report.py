@@ -119,6 +119,8 @@ def source_paths(algo, files, content_of):
         for f in files:
             if f.startswith(f'{algo}/{sub}/') and f.count('/') == 2 and f.endswith(ext):
                 v = variant_of(f.rsplit('/', 1)[1], algo, word)
+                if lang == 'nim':
+                    v = v.replace('_', '-')   # as bench.sh: fasta_nim_jump_single -> nim-jump-single
                 label = f'{lang}-{v}' if v else lang
                 label = {'java-ZstdBench': 'java', 'python-zstd_bench': 'python'}.get(label, label)
                 out[label.replace('c-gcc-', 'c-')] = (f, False)

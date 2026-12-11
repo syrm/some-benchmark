@@ -152,7 +152,7 @@ build_c() {
         label=$(label_for c "$src" clang)
         label=${label/c-gcc-/c-}
         # A bare .c without .build nor threads is a simple single-threaded baseline (as src-single).
-        if [[ ! -f ${src%.c}.build ]] && ! grep -q -E 'pthread|omp' "$src"; then
+        if [[ ! -f ${src%.c}.build && $label != *-single ]] && ! grep -q -E 'pthread|omp' "$src"; then
             label="$label-single"
         fi
         exe="$BIN/$label"
@@ -259,6 +259,7 @@ build_nim() {
         [[ -f $src ]] || continue
         have nim || { skip nim "nim not found"; return; }
         label=$(label_for nim "$src" nim)
+        label=${label//_/-}   # a Nim module name has no hyphen: fasta_nim_jump_single -> nim-jump-single
         flags=()
         if [[ -f ${src%.nim}.nimflags ]]; then
             while read -r f; do [[ -n $f ]] && flags+=("$f"); done <"${src%.nim}.nimflags"
