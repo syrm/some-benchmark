@@ -7,7 +7,7 @@ import collections, io, json, os, pathlib, re, shlex, subprocess, sys, tarfile, 
 
 ROOT = pathlib.Path(__file__).resolve().parent
 # Version of the report, shown on the page.
-VERSION = '1.1'
+VERSION = '1.2'
 CPU = sys.argv[1] if len(sys.argv) > 1 and sys.argv[1] else ''
 OUT = ROOT / (sys.argv[2] if len(sys.argv) > 2 else 'report.html')
 SUFFIX = f'-cpu{CPU}' if CPU else ''
