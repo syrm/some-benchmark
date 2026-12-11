@@ -59,6 +59,7 @@ td b{font-weight:600}
 td small{display:block;color:var(--mute);font-size:13px;font-weight:400}
 td .chip{min-width:4.2em;text-align:right}
 td .plain{display:inline-block;padding:3px 10px}
+.det tr.excl td{color:var(--mute)}
 .chip.na{background:transparent;color:var(--mute);font-weight:500;border:1px dashed var(--mute);padding:2px 9px}
 .dash{color:var(--mute)}
 tr.det td{background:var(--soft);padding:12px 16px;white-space:normal}
@@ -119,7 +120,8 @@ function rank(row, met) {
   const m = METRIC[met], cells = {}, excluded = [];
   for (const p of row.programs) {
     const v = p[met];
-    const reason = row.algo === 'zstd' && p.name === 'java'
+    const reason = p.excluded ? p.excluded // report-exclude.txt
+      : row.algo === 'zstd' && p.name === 'java'
       ? p.note || 'Niveau 1 non pris en charge'
       : !p.runs || p.failed || !Number.isFinite(v) ? 'Mesures manquantes ou en échec' : '';
     if (reason) { excluded.push({p, reason}); continue; }
@@ -228,7 +230,7 @@ function render() {
     if (open) {
       const ps = r.programs.slice().sort((a, b) => a[state.met] - b[state.met]);
       det = `<tr class="det"><td colspan="${langs.length + 1}"><table><thead><tr><th>Programme</th><th>Temps réel</th><th>Temps CPU</th><th>Mémoire</th><th>Exécutions</th><th></th></tr></thead><tbody>${
-        ps.map(p => `<tr><td>${progName(p)}${p.note ? ` <span class="tip" title="${esc(p.note)}">†</span>` : ''}</td><td>${p.wall.toFixed(3)} s</td><td>${p.cpu.toFixed(3)} s</td><td>${p.mem.toFixed(1)} Mio</td><td>${p.runs - p.failed}/${p.runs}</td><td>${srcLink(p)}</td></tr>`).join('')
+        ps.map(p => `<tr${p.excluded ? ' class="excl"' : ''}><td>${progName(p)}${p.note ? ` <span class="tip" title="${esc(p.note)}">†</span>` : ''}${p.excluded ? ` <span class="tip" title="${esc(p.excluded)}">hors classement</span>` : ''}</td><td>${p.wall.toFixed(3)} s</td><td>${p.cpu.toFixed(3)} s</td><td>${p.mem.toFixed(1)} Mio</td><td>${p.runs - p.failed}/${p.runs}</td><td>${srcLink(p)}</td></tr>`).join('')
       }${r.slow.map(s => `<tr><td>${esc(s.name)}</td><td colspan="5">écarté : échec ou plus de ${D.maxTime} s</td></tr>`).join('')}</tbody></table></td></tr>`;
     }
     return `<tr class="row" tabindex="0" data-k="${esc(key)}" aria-expanded="${open}"><td><b>${esc(r.algo)}</b><small>${esc(r.size)}${r.stdoutSha256 ? ' · sortie vérifiée' : ''}${Object.values(c).some(x => x.rank > 0) ? '' : ' · non classé'}</small></td>${tds}</tr>${det}`;

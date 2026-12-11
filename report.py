@@ -7,7 +7,7 @@ import collections, io, json, os, pathlib, re, shlex, subprocess, sys, tarfile, 
 
 ROOT = pathlib.Path(__file__).resolve().parent
 # Version of the report, shown on the page.
-VERSION = '1.2'
+VERSION = '1.3'
 CPU = sys.argv[1] if len(sys.argv) > 1 and sys.argv[1] else ''
 OUT = ROOT / (sys.argv[2] if len(sys.argv) > 2 else 'report.html')
 SUFFIX = f'-cpu{CPU}' if CPU else ''
@@ -119,6 +119,8 @@ def source_paths(algo, files, content_of):
         for f in files:
             if f.startswith(f'{algo}/{sub}/') and f.count('/') == 2 and f.endswith(ext):
                 v = variant_of(f.rsplit('/', 1)[1], algo, word)
+                if lang == 'nim':
+                    v = v.replace('_', '-')   # as bench.sh: fasta_nim_jump_single -> nim-jump-single
                 label = f'{lang}-{v}' if v else lang
                 label = {'java-ZstdBench': 'java', 'python-zstd_bench': 'python'}.get(label, label)
                 out[label.replace('c-gcc-', 'c-')] = (f, False)
@@ -330,16 +332,25 @@ model = models.pop() if len(models) == 1 else 'modèles multiples ou non renseig
 data = {'version': VERSION, 'cpu': CPU, 'model': model or 'modèle CPU non renseigné',
         'date': time.strftime('%Y-%m-%d', time.localtime(max(t1, t2))),
         'maxTime': 5, 'langs': LANGS, 'tables': {'multi': multi, 'single': single}}
-# Notes of report-notes.txt ("algo label: text"), attached to their programs.
-notes = {}
-for line in read(ROOT / 'report-notes.txt').splitlines():
-    m = re.match(r'^\s*([\w-]+)\s+([\w.-]+)\s*:\s*(.+)$', line)
-    if m and not line.lstrip().startswith('#'):
-        notes[(m.group(1), m.group(2))] = m.group(3).strip()
+def program_texts(name):
+    """Lines "algo label: text" of a file of the examples directory: {(algo, label): text}."""
+    out = {}
+    for line in read(ROOT / name).splitlines():
+        m = re.match(r'^\s*([\w-]+)\s+([\w.-]+)\s*:\s*(.+)$', line)
+        if m and not line.lstrip().startswith('#'):
+            out[(m.group(1), m.group(2))] = m.group(3).strip()
+    return out
+
+
+# Notes of report-notes.txt, and the programs report-exclude.txt leaves out of the ranking (shown in
+# the details only, with the reason).
+notes, excluded = program_texts('report-notes.txt'), program_texts('report-exclude.txt')
 for r in multi + single:
     for p in r['programs']:
         if (r['algo'], p['name']) in notes:
             p['note'] = notes[(r['algo'], p['name'])]
+        if (r['algo'], p['name']) in excluded:
+            p['excluded'] = excluded[(r['algo'], p['name'])]
 
 data['langInfo'] = lang_info(multi + single)
 for p in (p for r in multi + single for p in r['programs']):

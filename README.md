@@ -207,6 +207,11 @@ Le numéro de version affiché est la constante `VERSION` en haut de `report.py`
 (`algo label: texte`, par exemple `zstd java: …`). La cellule du programme porte alors un « † »
 avec la note en infobulle, ainsi que son nom dans le détail de la ligne.
 
+**Programmes hors classement.** `report-exclude.txt`, au même format (`algo label: raison`), retire
+un programme du classement de sa ligne : il ne peut plus être la cellule de son langage, mais reste
+dans le détail de la ligne, marqué « hors classement » avec la raison en infobulle. C'est le cas du
+`tenor` de knucleotide (table de hachage écrite dans le programme), comparé par `tenor-map`.
+
 **Options et code source.** Survoler le nom d'un langage affiche ses options de compilation
 (celles de la plupart de ses programmes, puis celles de certains seulement) et l'environnement
 d'exécution donné par `bench.sh` (`BENCH_CPU`, `OMP_NUM_THREADS`, `GOMAXPROCS`,
