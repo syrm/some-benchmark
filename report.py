@@ -6,8 +6,9 @@ report.html of every git tag is embedded too, so that the page can show the earl
 import collections, io, json, os, pathlib, re, shlex, subprocess, sys, tarfile, tempfile, time
 
 ROOT = pathlib.Path(__file__).resolve().parent
+ALGOS = ROOT / 'algos'   # one directory per algorithm
 # Version of the report, shown on the page.
-VERSION = '1.4'
+VERSION = '1.5'
 CPU = sys.argv[1] if len(sys.argv) > 1 and sys.argv[1] else ''
 OUT = ROOT / (sys.argv[2] if len(sys.argv) > 2 else 'report.html')
 SUFFIX = f'-cpu{CPU}' if CPU else ''
@@ -24,8 +25,10 @@ def read(path, default=''):
 
 def table_rows(table):
     rows, newest = [], 0
-    for algo in ORDER + sorted(p.name for p in ROOT.iterdir() if p.is_dir() and p.name not in ORDER):
-        bins = ROOT / algo / 'bin'
+    found = sorted(p.name for p in ALGOS.iterdir() if p.is_dir() and p.name not in ORDER) if ALGOS.is_dir() else []
+    for algo in ORDER + found:
+        bins = ALGOS / algo / 'bin'
+        # bench.sh names every table with the CPU budget: results-{multi,single}-cpuN, results-cpuN.
         names = ['results-single'] if table == 'single' else ['results-multi', 'results']
         for name in names:
             f = bins / f'{name}{SUFFIX}.json'
@@ -67,8 +70,9 @@ def git(*args):
     return r.stdout if r.returncode == 0 else None
 
 
-# Where bench.sh finds the sources of each language: directory of the algorithm, extension (None:
-# one directory per program, a Cargo crate) and the word that precedes the variant in the name.
+# Where bench.sh found the sources of each language before single/ and multi/: directory of the
+# algorithm, extension (None: one directory per program, a Cargo crate) and the word that precedes
+# the variant in the name.
 SOURCES = {'c': ('reference', '.c', 'clang'), 'rust': ('reference-rust', None, 'rust'),
            'go': ('reference-go', '.go', 'go'), 'zig': ('reference-zig', '.zig', 'zig'),
            'nim': ('reference-nim', '.nim', 'nim'), 'csharp': ('reference-csharp', '.cs', 'csharp'),
@@ -96,9 +100,41 @@ def main_source(directory, files, content_of):
     return (sources[0], False) if len(sources) == 1 else (directory, True)
 
 
+EXTENSIONS = {'c': '.c', 'go': '.go', 'zig': '.zig', 'nim': '.nim', 'csharp': '.cs', 'java': '.java',
+              'python': '.py'}
+
+
 def source_paths(algo, files, content_of):
     """Label -> (path of its source, True if a directory), from the files of an algorithm (paths
-    relative to the examples directory), with the labels bench.sh gives (-single suffix ignored);
+    relative to the examples directory), with the labels bench.sh gives: ALGO/single/LANG is
+    LANG-single, ALGO/multi/LABEL is LABEL. The main .tenor file of a Tenor directory, src/main.rs
+    of a Cargo crate, the only source of the other languages. An older commit without single/ and
+    multi/ (a tag replayed by report.py) is read by legacy_source_paths. The algorithm is
+    algos/ALGO, or ALGO at the top in a commit before algos/."""
+    base = f'algos/{algo}' if any(f.startswith(f'algos/{algo}/') for f in files) else algo
+    if not any(f.startswith((f'{base}/single/', f'{base}/multi/')) for f in files):
+        return legacy_source_paths(algo, files, content_of)
+    out = {}
+    depth = base.count('/') + 1   # index of single/multi in a split path
+    dirs = {tuple(f.split('/')[depth:depth + 2]) for f in files
+            if f.startswith(base + '/') and f.count('/') >= depth + 2 and f.split('/')[depth] in ('single', 'multi')}
+    for table, d in dirs:
+        lang = d.split('-')[0]
+        label = f'{lang}-single' if table == 'single' else d
+        prog = f'{base}/{table}/{d}'
+        if lang == 'tenor':
+            out[label] = main_source(prog, files, content_of)
+        elif lang == 'rust':
+            out[label] = (f'{prog}/src/main.rs', False) if f'{prog}/src/main.rs' in files else (prog, True)
+        elif lang in EXTENSIONS:
+            srcs = [f for f in files if f.startswith(prog + '/') and '/' not in f[len(prog) + 1:] and f.endswith(EXTENSIONS[lang])]
+            out[label] = (srcs[0], False) if len(srcs) == 1 else (prog, True)
+    return out
+
+
+def legacy_source_paths(algo, files, content_of):
+    """source_paths for the layout before single/ and multi/ (reference-LANG/, src-NAME/), with the
+    labels bench.sh gave then (-single suffix ignored);
     content_of(path) reads a file. A program of several files links to the one that holds it:
     the main .tenor file of a Tenor directory, src/main.rs of a Cargo crate."""
     out = {}
@@ -148,7 +184,14 @@ def web_source():
     if not m:
         return None
     host = m.group(1) or m.group(2) or m.group(3)
-    ref = (git('rev-parse', '--abbrev-ref', 'HEAD') or '').strip()
+    # The current version links to the default branch of origin (main): its pull requests are
+    # squash-merged, so the commit or branch the report is made on no longer exists once merged.
+    # The earlier versions link to their tag (report.template.html).
+    ref = (git('symbolic-ref', '--quiet', '--short', 'refs/remotes/origin/HEAD') or '').strip().removeprefix('origin/')
+    if not ref:
+        ref = next((b for b in ('main', 'master') if git('rev-parse', '--verify', '--quiet', f'refs/remotes/origin/{b}')), '')
+    if not ref:
+        ref = (git('rev-parse', '--abbrev-ref', 'HEAD') or '').strip()
     if not ref or ref == 'HEAD':
         ref = (git('rev-parse', 'HEAD') or '').strip()
     return {'web': f'https://{host}/{m.group(4)}', 'gitlab': 'gitlab' in host, 'ref': ref,
@@ -178,7 +221,7 @@ def tagged_reports():
         d.pop('history', None)
         tree = (git('ls-tree', '-r', '--name-only', tag, '--', prefix or '.') or '').splitlines()
         tree = [f[len(prefix):] for f in tree if f.startswith(prefix)]
-        attach_sources(d, lambda algo: [f for f in tree if f.startswith(algo + '/')],
+        attach_sources(d, lambda algo: [f for f in tree if f.startswith((algo + '/', f'algos/{algo}/'))],
                        lambda path: git('show', f'{tag}:{prefix}{path}'))
         if 'langInfo' not in d:
             replay_tag(tag, prefix, d)
@@ -331,7 +374,8 @@ models = {row['model'] for row in multi + single}
 model = models.pop() if len(models) == 1 else 'modèles multiples ou non renseignés'
 data = {'version': VERSION, 'cpu': CPU, 'model': model or 'modèle CPU non renseigné',
         'date': time.strftime('%Y-%m-%d', time.localtime(max(t1, t2))),
-        'maxTime': 5, 'langs': LANGS, 'tables': {'multi': multi, 'single': single}}
+        # MAX_TIME of the benches, recorded in .env (results without it were made with the old default, 60 s).
+        'maxTime': max(float(r['env'].get('MAX_TIME') or 60) for r in multi + single), 'langs': LANGS, 'tables': {'multi': multi, 'single': single}}
 def program_texts(name):
     """Lines "algo label: text" of a file of the examples directory: {(algo, label): text}."""
     out = {}
@@ -354,7 +398,7 @@ for r in multi + single:
 
 # Share of the CPU time spent in libraries of other languages (bench.sh foreign, perf).
 for r in multi + single:
-    f = ROOT / r['algo'] / 'bin' / 'foreign.json'
+    f = ALGOS / r['algo'] / 'bin' / 'foreign.json'
     try:
         shares = json.loads(f.read_text()) if f.exists() else {}
     except ValueError:
@@ -367,8 +411,8 @@ for r in multi + single:
 data['langInfo'] = lang_info(multi + single)
 for p in (p for r in multi + single for p in r['programs']):
     p.pop('build', None)   # summarized per language in langInfo; not shown per program
-attach_sources(data, lambda algo: [str(f.relative_to(ROOT)) for f in (ROOT / algo).rglob('*')
-                                   if f.is_file() and 'bin' not in f.relative_to(ROOT).parts[1:2]
+attach_sources(data, lambda algo: [str(f.relative_to(ROOT)) for f in (ALGOS / algo).rglob('*')
+                                   if f.is_file() and 'bin' not in f.relative_to(ALGOS).parts[1:2]
                                    and 'target' not in f.parts],
                lambda path: read(ROOT / path))
 data['source'] = web_source()

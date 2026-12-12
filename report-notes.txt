@@ -1,3 +1,35 @@
 # Notes shown in report.html (make report): one per line, "algo label: text". The cell of the
 # program gets a † with the note as its tooltip, and the note is listed under the table.
-zstd java: aircompressor 0.27 (Zstandard en Java pur) ne compresse qu'au niveau 3 : le niveau 1 n'est pas fait (« unsupported »), donc ce programme fait moins de travail que les autres sur cette ligne et son temps n'est pas comparable.
+threadring c: C : pas de tâches légères dans la bibliothèque standard : un thread système par tâche (le coût de création et des changements de contexte du noyau est compté), pthreads
+virtualthreads c: C : pas de tâches légères dans la bibliothèque standard : un thread système par tâche (le coût de création et des changements de contexte du noyau est compté), pthreads
+threadring zig: Zig : pas de tâches légères dans la bibliothèque standard : un thread système par tâche (le coût de création et des changements de contexte du noyau est compté), std.Thread
+virtualthreads zig: Zig : pas de tâches légères dans la bibliothèque standard : un thread système par tâche (le coût de création et des changements de contexte du noyau est compté), std.Thread
+threadring rust: Rust : pas de tâches légères dans la bibliothèque standard : runtime tokio (bibliothèque tierce)
+virtualthreads rust: Rust : pas de tâches légères dans la bibliothèque standard : runtime tokio (bibliothèque tierce)
+regexredux c: C : pas d'expressions régulières dans la bibliothèque standard : regex POSIX de la libc (glibc)
+regexredux zig: Zig : pas d'expressions régulières dans la bibliothèque standard : regex POSIX de la libc (glibc)
+regexredux rust: Rust : pas d'expressions régulières dans la bibliothèque standard : crate regex (bibliothèque tierce)
+knucleotide c: C : pas de table de hachage dans la bibliothèque standard : table à adressage ouvert écrite dans le programme
+regexredux c-single: C : pas d'expressions régulières dans la bibliothèque standard : regex POSIX de la libc (glibc)
+regexredux zig-single: Zig : pas d'expressions régulières dans la bibliothèque standard : regex POSIX de la libc (glibc)
+regexredux rust-single: Rust : pas d'expressions régulières dans la bibliothèque standard : crate regex (bibliothèque tierce)
+knucleotide c-single: C : pas de table de hachage dans la bibliothèque standard : table à adressage ouvert écrite dans le programme
+pidigits c-single: C : pas de grands entiers dans la bibliothèque standard : GMP (bibliothèque C tierce)
+bignums c-single: C : pas de grands entiers dans la bibliothèque standard : GMP (bibliothèque C tierce)
+pidigits nim-single: Nim : pas de grands entiers dans la bibliothèque standard : GMP (bibliothèque C tierce)
+bignums nim-single: Nim : pas de grands entiers dans la bibliothèque standard : GMP (bibliothèque C tierce)
+pidigits rust-single: Rust : pas de grands entiers dans la bibliothèque standard : crate num-bigint (bibliothèque tierce)
+bignums rust-single: Rust : pas de grands entiers dans la bibliothèque standard : crate num-bigint (bibliothèque tierce)
+jsonparse c-single: C : pas de JSON dans la bibliothèque standard : yyjson (bibliothèque tierce)
+jsonserialize c-single: C : pas de JSON dans la bibliothèque standard : yyjson (bibliothèque tierce)
+jsonparse rust-single: Rust : pas de JSON dans la bibliothèque standard : serde_json (bibliothèque tierce)
+jsonserialize rust-single: Rust : pas de JSON dans la bibliothèque standard : serde_json (bibliothèque tierce)
+jsonparse java-single: Java : pas de JSON dans la bibliothèque standard : Jackson (bibliothèque tierce)
+jsonserialize java-single: Java : pas de JSON dans la bibliothèque standard : Jackson (bibliothèque tierce)
+zstd c-single: C : pas de zstd dans la bibliothèque standard : libzstd (bibliothèque C de référence), appelée par lien direct
+zstd zig-single: Zig : pas de zstd dans la bibliothèque standard : libzstd (bibliothèque C de référence), appelée par lien direct
+zstd rust-single: Rust : pas de zstd dans la bibliothèque standard : libzstd (bibliothèque C de référence), appelée par crate zstd-sys
+zstd go-single: Go : pas de zstd dans la bibliothèque standard : libzstd (bibliothèque C de référence), appelée par cgo
+zstd java-single: Java : pas de zstd dans la bibliothèque standard : libzstd (bibliothèque C de référence), appelée par java.lang.foreign
+zstd csharp-single: C# : pas de zstd dans la bibliothèque standard : libzstd (bibliothèque C de référence), appelée par P/Invoke
+zstd nim-single: Nim : pas de zstd dans la bibliothèque standard : libzstd (bibliothèque C de référence), appelée par importc

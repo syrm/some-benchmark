@@ -4,9 +4,9 @@
 #   make -j8 build                  same, several algorithms at a time
 #   make check ALGO=fasta           compare each output with expected.txt
 #   make bench ALGO=fasta           hyperfine over all implementations, in two tables: the
-#                                   multithreaded ones, then the single-threaded ones on a smaller
-#                                   size (sizes and single-threaded labels in bench-sizes.txt);
-#                                   implementations slower than MAX_TIME (5 s) are left out
+#                                   programs of ALGO/multi/, then those of ALGO/single/ on a
+#                                   smaller size (sizes in bench-sizes.txt);
+#                                   implementations slower than MAX_TIME (10 s) are left out
 #   make bench-native ALGO=fasta    same, compiled languages only: $(NATIVE_LANGS)
 #   make bench ALGO=fasta LANGS='tenor rust' ARGS=10000000 ARGS_SINGLE=1000000 TABLE=multi
 #                                   ARGS: size of the multi-thread table (knucleotide/regexredux/
@@ -15,20 +15,21 @@
 #                                   (default 8; BENCH_CPU= for no limit, all processors)
 #                                   (BENCH_PIN=0: no pinning); results in bin/results-multi-cpu4.md
 #   make calibrate [ALGO=fasta]     recompute the sizes of bench-sizes.txt on this machine
-#   make clean                      remove the */bin/ directories
+#   make clean                      remove the algos/*/bin/ directories
 #
 # Options: LANGS (languages: tenor c rust zig nim go java csharp python), FILTER (regex on
 # labels, e.g. '^(tenor|rust-7)$'), HYPERFINE_OPTS (e.g. '--runs 20'), JAVA_OPTS, TABLE (multi or
-# single), ARGS_SINGLE, MAX_TIME (seconds).
+# single), ARGS_SINGLE, MAX_TIME (seconds), CALIBRATE_MS (calibrate target, default 1000),
+# HYPERFINE_OPTS default '--runs 5'.
 
-SHELL := /bin/bash
+SHELL := $(shell command -v bash)
 ALGOS := $(shell ./bench.sh list)
 ALGO  ?=
 ARGS  ?=
 # Threads of every program, pinned to as many physical cores; BENCH_CPU= on the command line: no limit.
 BENCH_CPU ?= 8
 NATIVE_LANGS := tenor c rust zig nim
-export LANGS FILTER HYPERFINE_OPTS JAVA_OPTS BENCH_CPU BENCH_PIN TABLE ARGS_SINGLE MAX_TIME TENOR_VT_STACK_RESERVE
+export LANGS FILTER HYPERFINE_OPTS JAVA_OPTS BENCH_CPU BENCH_PIN TABLE ARGS_SINGLE MAX_TIME CALIBRATE_MS TENOR_VT_STACK_RESERVE
 
 .PHONY: build check bench bench-native calibrate foreign report clean list $(addprefix build-,$(ALGOS))
 
@@ -67,4 +68,4 @@ list:
 	@echo $(ALGOS)
 
 clean:
-	rm -rf $(addsuffix /bin,$(ALGOS))
+	rm -rf $(addprefix algos/,$(addsuffix /bin,$(ALGOS)))
