@@ -4,9 +4,10 @@
 #   bench.sh list                    algorithms with reference implementations
 #   bench.sh build ALGO...           compile every implementation into ALGO/bin/
 #   bench.sh check ALGO              run each one on args.txt/input.txt and compare to expected
-#   bench.sh bench ALGO [SIZE]       hyperfine over every implementation built for ALGO, in two
-#                                    tables: multithreaded ones on the multi-thread size, the
-#                                    single-threaded ones on a smaller size (bench-sizes.txt)
+#   bench.sh bench ALGO [SIZE]       hyperfine over every implementation built for ALGO, in up to
+#                                    three tables: multithreaded ones on the multi-thread size, the
+#                                    single-threaded ones on a smaller size, the optimized ones on
+#                                    their own size (bench-sizes.txt)
 #   bench.sh calibrate [ALGO...]     recompute the sizes of bench-sizes.txt for this machine
 #   bench.sh foreign [ALGO...]       profile every implementation with perf, on the sizes of bench,
 #                                    and write into ALGO/bin/foreign.json the share of its CPU
@@ -17,7 +18,9 @@
 # Layout of an algorithm: ALGO/single/<lang>/ holds the program of the single-thread table in
 # each language (the plain algorithm of ALGO/single/README.md, label <lang>-single), and
 # ALGO/multi/<label>/ every other program (label = directory name, language = its first word:
-# multi/rust-7 -> rust-7, multi/tenor-threads -> tenor). One directory per program, with its
+# multi/rust-7 -> rust-7, multi/tenor-threads -> tenor), and ALGO/opt/<lang>/ the program of the
+# optimized table (the same algorithm with the features of opt/README.md at the top of algos/:
+# regions, standard parallelism, compile-time tables; label <lang>-opt). One directory per program, with its
 # optional build files: build (C), libs (Zig), nimflags, require (Go), packages (C#), maven (Java).
 #
 # Every implementation compiled into ALGO/bin/ comes with ALGO/bin/LABEL.run, the command
@@ -26,7 +29,8 @@
 # Environment: LANGS (languages to keep, e.g. 'tenor c rust'), FILTER (extended regex on
 # labels, e.g. '^(tenor|rust-7)$'), HYPERFINE_OPTS, JAVA_OPTS, TENORC (default tenorc),
 # BENCH_CPU (number of threads of every program, see below), BENCH_PIN (0: no pinning),
-# TABLE (multi or single: only that table), ARGS_SINGLE (size of the single-thread table),
+# TABLE (multi, single or opt: only that table), ARGS_SINGLE (size of the single-thread table),
+# ARGS_OPT (size of the optimized table),
 # MAX_TIME (seconds, default 10: slower implementations are left out of a table),
 # CALIBRATE_MS (default 1000: wall time calibrate aims at for the fastest program of a table),
 # TENOR_VT_STACK_RESERVE (default 512K, see below).
@@ -35,7 +39,7 @@
 # the runtimes get the same number (OMP_NUM_THREADS, RAYON_NUM_THREADS, GOMAXPROCS,
 # TOKIO_WORKER_THREADS, DOTNET_PROCESSOR_COUNT, -XX:ActiveProcessorCount), and bench/check run
 # pinned to N physical cores (one logical CPU per core, core 0 left to the system when
-# possible). Results then go to ALGO/bin/results-{multi,single}-cpuN.{md,json}.
+# possible). Results then go to ALGO/bin/results-{multi,single,opt}-cpuN.{md,json}.
 set -uo pipefail
 
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
@@ -68,7 +72,7 @@ list_algos() {
     local d
     for d in "$ALGOS_DIR"/*/; do
         d=${d%/}
-        [[ -d $d/multi || -d $d/single ]] && basename "$d"
+        [[ -d $d/multi || -d $d/single || -d $d/opt ]] && basename "$d"
     done
 }
 
@@ -113,13 +117,16 @@ write_run() { # label command...
 }
 
 # Prints "directory<TAB>label" for every program of a language: single/LANG (label LANG-single),
-# then multi/LANG and multi/LANG-* (label = directory name).
+# opt/LANG (label LANG-opt), then multi/LANG and multi/LANG-* (label = directory name).
 programs_of() { # lang
-    local d
-    for d in "$ALGO_DIR/single/$1" "$ALGO_DIR/multi/$1" "$ALGO_DIR/multi/$1"-*; do
+    local d label
+    for d in "$ALGO_DIR/single/$1" "$ALGO_DIR/opt/$1" "$ALGO_DIR/multi/$1" "$ALGO_DIR/multi/$1"-*; do
         [[ -d $d ]] || continue
-        if [[ $d == "$ALGO_DIR/single/"* ]]; then printf '%s\t%s\n' "$d" "$1-single"
-        else printf '%s\t%s\n' "$d" "${d##*/}"; fi
+        if [[ $d == "$ALGO_DIR/single/"* ]]; then label=$1-single
+        elif [[ $d == "$ALGO_DIR/opt/"* ]]; then label=$1-opt
+        else label=${d##*/}; fi
+        [[ -z $FILTER || $label =~ $FILTER ]] || continue   # make build FILTER=-opt: only those
+        printf '%s\t%s\n' "$d" "$label"
     done
 }
 
@@ -366,14 +373,17 @@ EOF
 }
 
 cmd_build() {
-    local a
+    local a lang
     for a in "$@"; do
         ALGO=$a ALGO_DIR="$ALGOS_DIR/$a" BIN="$ALGOS_DIR/$a/bin"
         [[ -d $ALGO_DIR ]] || { log "${RED}unknown algorithm: $a${RST}"; FAILED+=("$a"); continue; }
         mkdir -p "$BIN"
-        rm -f "$BIN"/*.run
+        # A filtered build (LANGS, FILTER) keeps the other programs built before.
+        [[ -z $LANGS && -z $FILTER ]] && rm -f "$BIN"/*.run
         log "== $a"
-        build_tenor; build_c; build_rust; build_go; build_zig; build_nim; build_csharp; build_java; build_python
+        for lang in tenor c rust go zig nim csharp java python; do
+            [[ -z $LANGS || " $LANGS " == *" $lang "* ]] && "build_$lang"
+        done
     done
     if ((${#FAILED[@]})); then
         log ""; log "${RED}Failed: ${FAILED[*]}${RST}"
@@ -484,7 +494,7 @@ MAX_TIME=${MAX_TIME:-10}   # seconds: implementations slower than this on a tabl
 # ms: calibrate keeps the smallest size on which the fastest program runs this long, so that
 # process and runtime start-up (JVM, .NET, Python) stays small next to the measured work.
 CALIBRATE_MS=${CALIBRATE_MS:-1000}
-TABLE=${TABLE:-}          # multi or single: only that table
+TABLE=${TABLE:-}          # multi, single or opt: only that table
 
 # Ladder of sizes tried by calibrate, smallest first (stdin algorithms: N of the fasta input).
 declare -A LADDER=(
@@ -504,25 +514,28 @@ declare -A LADDER=(
     [zstd]="1|1 2|1 4|1 8|1"
 )
 
-# Sets SIZE_MULTI, SIZE_SINGLE and SINGLE_LIST from the line of ALGO in bench-sizes.txt.
+# Sets SIZE_MULTI, SIZE_SINGLE, SINGLE_LIST and SIZE_OPT from the line of ALGO in bench-sizes.txt.
 read_sizes() {
     local line
     line=$(grep -E "^${ALGO}[[:space:]]*\|" "$SIZES_FILE" 2>/dev/null | head -n1)
     [[ -n $line ]] || { log "no line for $ALGO in ${SIZES_FILE#"$ROOT"/}"; exit 2; }
-    IFS='|' read -r _ SIZE_MULTI SIZE_SINGLE SINGLE_LIST <<<"$line"
+    IFS='|' read -r _ SIZE_MULTI SIZE_SINGLE SINGLE_LIST SIZE_OPT <<<"$line"
     SIZE_MULTI=$(echo $SIZE_MULTI) SIZE_SINGLE=$(echo $SIZE_SINGLE) SINGLE_LIST=$(echo $SINGLE_LIST)
+    SIZE_OPT=$(echo $SIZE_OPT); SIZE_OPT=${SIZE_OPT:--}
 }
 
 is_single() { [[ $1 == *-single || " $SINGLE_LIST " == *" $1 "* ]]; }
+is_opt() { [[ $1 == *-opt ]]; }
 
-# Prints the runs of one table: all (one table), multi or single.
+# Prints the runs of one table: all (one table, no optimized program), multi, single or opt.
 runs_of_table() {
     local label cmd
     while IFS=$'\t' read -r label cmd; do
         case $1 in
-            all) ;;
-            single) is_single "$label" || continue ;;
-            multi) is_single "$label" && continue ;;
+            all) is_opt "$label" && continue ;;
+            opt) is_opt "$label" || continue ;;
+            single) is_opt "$label" && continue; is_single "$label" || continue ;;
+            multi) is_opt "$label" && continue; is_single "$label" && continue ;;
         esac
         printf '%s\t%s\n' "$label" "$cmd"
     done < <(runs_of)
@@ -633,17 +646,19 @@ bench_table() ( # table size
 cmd_bench() {
     setup_algo "$1"; shift
     read_sizes
-    local measured=0 multi=${*:-$SIZE_MULTI} single=${ARGS_SINGLE:-$SIZE_SINGLE}
+    local measured=0 multi=${*:-$SIZE_MULTI} single=${ARGS_SINGLE:-$SIZE_SINGLE} opt=${ARGS_OPT:-$SIZE_OPT}
     if [[ $SINGLE_LIST == all ]]; then
-        bench_table all "$multi"
-        return
-    fi
-    if [[ $TABLE != single && $multi != - ]] && [[ -n $(runs_of_table multi) ]]; then
+        if [[ -z $TABLE || $TABLE == multi ]]; then bench_table all "$multi" || return $?; measured=1; fi
+    elif [[ ( -z $TABLE || $TABLE == multi ) && $multi != - ]] && [[ -n $(runs_of_table multi) ]]; then
         bench_table multi "$multi" || return $?
         measured=1
     fi
-    if [[ $TABLE != multi && $single != - ]] && [[ -n $(runs_of_table single) ]]; then
+    if [[ $SINGLE_LIST != all && ( -z $TABLE || $TABLE == single ) && $single != - ]] && [[ -n $(runs_of_table single) ]]; then
         bench_table single "$single" || return $?
+        measured=1
+    fi
+    if [[ ( -z $TABLE || $TABLE == opt ) && $opt != - ]] && [[ -n $(runs_of_table opt) ]]; then
+        bench_table opt "$opt" || return $?
         measured=1
     fi
     ((measured)) || { log "no matching program measured for $ALGO"; return 2; }
@@ -700,7 +715,7 @@ calibrate_table() { # table
 }
 
 cmd_calibrate() {
-    local a multi single
+    local a multi single opt
     # The sizes are for the whole machine, whatever BENCH_CPU (the default of the Makefile included).
     unset BENCH_CPU
     BENCH_CPU=
@@ -709,17 +724,27 @@ cmd_calibrate() {
         read_sizes
         [[ -n ${LADDER[$ALGO]:-} ]] || { log "== $ALGO: no ladder (no argument), kept"; continue; }
         log "== calibrate $ALGO"
-        if [[ $SINGLE_LIST == all ]]; then
+        if [[ $TABLE == opt ]]; then
+            # Only the optimized table: the sizes of the other tables (and their results) are kept.
+            multi=$SIZE_MULTI single=$SIZE_SINGLE
+        elif [[ $SINGLE_LIST == all ]]; then
             multi=$(calibrate_table all) || return $?
             single=-
         else
             multi=$(calibrate_table multi) || return $?
             single=$(calibrate_table single) || return $?
         fi
-        multi=${multi//|/ } single=${single//|/ }
-        log "   -> multi: $multi, single: $single"
-        awk -v a="$ALGO" -v m="$multi" -v s="$single" -v l="$SINGLE_LIST" -F'|' '
-            $1 ~ "^" a "[ \t]*$" { printf "%-14s | %-8s | %-7s | %s\n", a, m, s, l; next } { print }' \
+        if [[ -n $TABLE && $TABLE != opt ]]; then
+            opt=$SIZE_OPT
+        elif [[ $SIZE_OPT == - && $TABLE == opt ]]; then
+            opt=-
+        else
+            opt=$(calibrate_table opt) || return $?
+        fi
+        multi=${multi//|/ } single=${single//|/ } opt=${opt//|/ }
+        log "   -> multi: $multi, single: $single, opt: $opt"
+        awk -v a="$ALGO" -v m="$multi" -v s="$single" -v l="$SINGLE_LIST" -v o="$opt" -F'|' '
+            $1 ~ "^" a "[ \t]*$" { printf "%-14s | %-8s | %-8s | %-3s | %s\n", a, m, s, l, o; next } { print }' \
             "$SIZES_FILE" >"$SIZES_FILE.tmp" && mv "$SIZES_FILE.tmp" "$SIZES_FILE"
     done
 }
@@ -751,12 +776,15 @@ cmd_foreign() {
         setup_algo "$a"
         read_sizes
         lines=$(
+            # TABLE (multi, single or opt): only that table, as cmd_bench.
             if [[ $SINGLE_LIST == all ]]; then
-                foreign_table all "$SIZE_MULTI"
+                [[ -z $TABLE || $TABLE == multi ]] && foreign_table all "$SIZE_MULTI"
             else
-                [[ $SIZE_MULTI != - ]] && foreign_table multi "$SIZE_MULTI"
-                [[ $SIZE_SINGLE != - ]] && foreign_table single "$SIZE_SINGLE"
+                [[ $SIZE_MULTI != - && ( -z $TABLE || $TABLE == multi ) ]] && foreign_table multi "$SIZE_MULTI"
+                [[ $SIZE_SINGLE != - && ( -z $TABLE || $TABLE == single ) ]] && foreign_table single "$SIZE_SINGLE"
             fi
+            [[ $SIZE_OPT != - && ( -z $TABLE || $TABLE == opt ) ]] && foreign_table opt "$SIZE_OPT"
+            true
         )
         # One object {label: {lang, foreign, kernel, unknown, libs}} for the algorithm.
         python3 "$ROOT/foreign.py" merge "$BIN/foreign.json" <<<"$lines" || return 1
@@ -771,5 +799,5 @@ case ${1:-} in
     bench) shift; cmd_bench "$@" ;;
     calibrate) shift; (($#)) || set -- $(list_algos); cmd_calibrate "$@" ;;
     foreign) shift; (($#)) || set -- $(list_algos); cmd_foreign "$@" ;;
-    *) sed -n '2,29p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
+    *) sed -n '2,/^set -uo/p' "$0" | sed '$d' | sed 's/^# \{0,1\}//'; exit 2 ;;
 esac

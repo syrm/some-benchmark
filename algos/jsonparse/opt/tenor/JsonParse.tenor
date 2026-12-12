@@ -1,0 +1,112 @@
+import tenor.json.JSONDocument;
+import tenor.math.Numbers;
+import tenor.util.concurrent.AtomicInt64;
+
+/**
+ * jsonparse, optimized table (see algos/OPT.md): the single-thread algorithm (single/README.md),
+ * with the ten parses and walks (independent rounds) run by BENCH_CPU Threads taking rounds from an
+ * atomic counter; the totals of the last round are printed: the standard JSON library of the
+ * language (tenor.json). Builds the document of n records (JsonDocument), writes it once in compact
+ * form, then parses the UTF-8 text 10 times into a tree and walks each tree recursively (counts,
+ * string bytes, integer sum, sum of 4 × each fraction). Prints the size of the text and the totals
+ * of the last walk.
+ */
+public final class JsonParse {
+    private uint64 objects;
+    private uint64 arrays;
+    private uint64 strings;
+    private uint64 stringBytes;
+    private uint64 trues;
+    private int64 integers;
+    private int64 quarters;
+
+    private void visit(JSONDocument doc, uint64 node) {
+        uint8 kind = doc.nodeKind(node);
+        if (kind == JSONDocument.KIND_OBJECT) {
+            objects = objects + 1;
+            uint64 key = doc.firstChild(node);
+            while (key != 0) {
+                stringBytes = stringBytes + doc.stringByteLength(key);
+                uint64 value = doc.nextSibling(key);
+                visit(doc, value);
+                key = doc.nextSibling(value);
+            }
+        } else if (kind == JSONDocument.KIND_ARRAY) {
+            arrays = arrays + 1;
+            uint64 element = doc.firstChild(node);
+            while (element != 0) {
+                visit(doc, element);
+                element = doc.nextSibling(element);
+            }
+        } else if (kind == JSONDocument.KIND_STRING) {
+            strings = strings + 1;
+            stringBytes = stringBytes + doc.stringByteLength(node);
+        } else if (kind == JSONDocument.KIND_INT64) {
+            integers = integers + doc.int64Value(node);
+        } else if (kind == JSONDocument.KIND_FP64) {
+            quarters = quarters + (int64) (doc.fp64Value(node) * 4.0);
+        } else if (kind == JSONDocument.KIND_TRUE) {
+            trues = trues + 1;
+        }
+    }
+
+    /** Takes rounds until none is left; each parses the text and walks the tree. */
+    static final class Rounds implements Runnable {
+        final uint8[] text;
+        final AtomicInt64 next;
+        final JsonParse[] walks;
+
+        Rounds(uint8[] text, AtomicInt64 next, JsonParse[] walks) {
+            this.text = text;
+            this.next = next;
+            this.walks = walks;
+        }
+
+        public void run() {
+            while (true) {
+                int64 round = next.addAndGet(1) - 1;
+                if (round >= 10) {
+                    return;
+                }
+                JSONDocument doc = JSONDocument.parse(text);
+                JsonParse walk = new JsonParse();
+                walk.visit(doc, doc.root());
+                walks[round] = walk;
+            }
+        }
+    }
+
+    /** BENCH_CPU when it holds a positive number, else the logical processors available. */
+    static int32 threads() {
+        String value = System.getenv("BENCH_CPU");
+        if (value != None and (not value.isEmpty())) {
+            try {
+                int64 t = Numbers.parseInt64(value);
+                if (t > 0) {
+                    return (int32) t;
+                }
+            } catch (NumberFormatException e) {
+            }
+        }
+        return (int32) Runtime.getRuntime().availableProcessors();
+    }
+
+    public static void main(String[] args) throws InterruptedException {
+        uint64 n = args.length > 0 ? Numbers.parseUint64(args[0]) : 1000;
+        uint8[] text = JsonDocument.build(n).toUtf8();
+        JsonParse[] walks = new JsonParse[10];
+        AtomicInt64 next = new AtomicInt64(0);
+        int32 nt = threads();
+        Thread[] running = new Thread[(uint64) nt];
+        for (int32 t = 0; t < nt; t = t + 1) {
+            running[t] = new Thread(new Rounds(text, next, walks));
+            running[t].start();
+        }
+        for (int32 t = 0; t < nt; t = t + 1) {
+            running[t].join();
+        }
+        JsonParse last = walks[9];
+        System.out.println("bytes=" + text.length + " objects=" + last.objects + " arrays=" + last.arrays + " strings=" + last.strings
+            + " stringBytes=" + last.stringBytes + " trues=" + last.trues + " integers=" + last.integers + " quarters=" + last.quarters);
+    }
+}

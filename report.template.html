@@ -4,14 +4,14 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Benchmarks par langage</title>
-<meta name="claude:search" content="Tableau de résultats de benchmarks (Benchmarks Game et autres) comparant Tenor, C, Rust, Zig, Nim, Go, Java, C# et Python. Une ligne par benchmark, une colonne par langage, chaque cellule colorée selon son rang (1er, 2e, 3e, dernier). On bascule entre multi-thread et mono-thread, temps réel, temps CPU ou mémoire, et on déplie une ligne pour voir chaque programme.">
+<meta name="claude:search" content="Tableau de résultats de benchmarks (Benchmarks Game et autres) comparant Tenor, C, Rust, Zig, Nim, Go, Java, C# et Python. Une ligne par benchmark, une colonne par langage, chaque cellule colorée selon son rang (1er, 2e, 3e, dernier). On bascule entre multi-thread, mono-thread et optimisé (régions, parallélisme standard, calcul à la compilation, avec son propre classement), temps réel, temps CPU ou mémoire, et on déplie une ligne pour voir chaque programme.">
 <style>
 /* VOICE work: a results sheet read by people who benchmark compilers
    IDEA the ranked results grid of a timing sheet, like the one the user showed
    PICTURE the grid itself, ranks as coloured chips, with a geometric-mean score per language above
    COLOUR white or near-black ground, ink, rank green / blue / orange / red
    TYPE system sans (Inter if installed), tabular figures in the grid; no external resource, the page is one file
-   LAYOUT title on top, controls and score per language, then the full-width grid, method and run facts in the footer */
+   LAYOUT title on top, controls and score per language, then the full-width grid, run facts and a link to the method page (#methode) in the footer */
 :root{color-scheme:light dark;--bg:light-dark(#ffffff,#10151c);--ink:light-dark(#111827,#e5e9ef);--mute:light-dark(#5b6472,#9aa4b2);--line:light-dark(#e3e6ea,#26303b);--soft:light-dark(#f4f6f8,#18202a);--r1:#0e8f68;--r2:#2563eb;--r3:#ea6a10;--rl:#dc2650}
 :root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
 *{box-sizing:border-box;min-width:0}
@@ -32,6 +32,11 @@ h1{font-size:clamp(28px,4vw,42px);line-height:1.08;letter-spacing:-.02em;margin:
 .foot{color:var(--mute);font-size:14px;border-top:1px solid var(--line);margin-top:16px}
 .foot h2{font-size:15px;color:var(--ink);margin:0 0 8px}.foot h2+p,.foot ul{margin:0 0 14px}
 .foot ul{padding-left:1.2em}.foot a{color:inherit}.foot code{font-size:13px}
+.doc{max-width:860px}.doc h1{margin-bottom:20px}
+.doc h2{font-size:20px;margin:32px 0 8px}.doc h3{font-size:16px;margin:20px 0 6px}.doc p,.doc ul,.doc ol{margin:0 0 14px}.doc ul,.doc ol{padding-left:1.4em}.doc li{margin:4px 0}
+.doc a{color:inherit}.doc code{font-size:14px}.doc .back{display:inline-flex;align-items:center;min-height:44px;font-weight:600}
+.foot p{margin:0 0 6px}.foot .more{font-size:15px;font-weight:600;color:var(--ink)}
+[hidden]{display:none!important}
 .old{margin:0 0 6px;font-size:15px;font-weight:600;color:var(--r3)}
 .old:empty{display:none}
 .top{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:24px 40px;margin-top:28px;align-items:start}
@@ -40,6 +45,7 @@ h1{font-size:clamp(28px,4vw,42px);line-height:1.08;letter-spacing:-.02em;margin:
 .seg span{font-size:14px;color:var(--mute);width:7.5em}
 .seg button{font:inherit;font-size:15px;min-height:44px;padding:0 16px;border-radius:8px;border:1px solid var(--line);background:var(--bg);color:var(--ink);cursor:pointer}
 .seg button[aria-pressed=true]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+.seg button[hidden]{display:none}
 .seg button:focus-visible,tr.row:focus-visible{outline:2px solid var(--r2);outline-offset:2px}
 .legend{display:flex;flex-wrap:wrap;gap:8px;align-items:center;font-size:14px;color:var(--mute)}
 .legend+.legend{margin-top:8px}
@@ -77,25 +83,26 @@ th .tip,.det .tip{cursor:help;border-bottom:1px dotted currentColor}
 </style>
 </head>
 <body>
-<header class="band">
+<header class="band rep">
   <div class="head"><h1 id="title">Résultats des benchmarks</h1><div class="ver" id="ver" hidden><span id="vtext"></span><select id="pick" aria-label="Version du rapport" hidden></select></div></div>
   <p class="old" id="old"></p>
   <div class="top">
     <div class="ctl">
-      <div class="seg" id="tbl"><span>Tableau</span><button data-v="multi" aria-pressed="true">Multi-thread</button><button data-v="single" aria-pressed="false">Mono-thread</button></div>
+      <div class="seg" id="tbl"><span>Tableau</span><button data-v="multi" aria-pressed="true">Multi-thread</button><button data-v="single" aria-pressed="false">Mono-thread</button><button data-v="opt" aria-pressed="false" hidden>Optimisé</button></div>
       <div class="seg" id="met"><span>Mesure</span><button data-v="wall" aria-pressed="true">Temps réel</button><button data-v="cpu" aria-pressed="false">Temps CPU</button><button data-v="mem" aria-pressed="false">Mémoire</button></div>
       <div class="legend"><span class="chip c1">1er</span><span class="chip c2">2e</span><span class="chip c3">3e</span><span class="chip cl">dernier</span><span>classés dans chaque ligne</span></div>
     </div>
     <div class="pod"><h2 id="podh">Score par langage</h2><div id="pod"></div></div>
   </div>
 </header>
-<main class="band" style="padding-top:0">
+<main class="band rep" style="padding-top:0">
   <section class="grid">
     <h2 id="gridh"></h2>
     <div class="scroll"><table id="t"></table></div>
   </section>
 </main>
-<footer class="band foot"><div id="foot"></div><p class="facts" id="facts"></p></footer>
+<footer class="band foot rep"><p><a class="more" href="#methode">Méthode, calcul du score et règles du tableau optimisé →</a></p><p class="facts" id="facts"></p></footer>
+<article class="band doc" id="doc" hidden><a class="back" href="#">← Retour aux résultats</a><h1>Méthode et règles</h1><div id="foot"></div></article>
 <script type="application/json" id="data">/*DATA*/null</script>
 <script>
 {
@@ -110,6 +117,7 @@ const METRIC = {wall: {h: 'Temps réel (secondes, médiane, plus bas = mieux)', 
                 mem: {h: 'Mémoire résidente maximale (Mio, médiane, plus bas = mieux)', fmt: v => v < 10 ? v.toFixed(1) : v.toFixed(0), unit: 'Mio'}};
 const esc = s => String(s).replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
 let state = {tbl: 'multi', met: 'wall', open: new Set()};
+const TBL_NAME = {multi: 'multi-thread', single: 'mono-thread', opt: 'optimisé'};
 try { Object.assign(state, JSON.parse(localStorage.getItem('bench-report') || '{}'), {open: new Set()}); } catch (e) {}
 
 // Best program per language in a row, and its rank: dense ranking on the shown (rounded) values,
@@ -195,21 +203,20 @@ function srcLink(p) {
   return `<a class="src" href="${esc(url)}" target="_blank" rel="noopener" title="${esc(p.src + ' @ ' + ref)}">Code ↗</a>`;
 }
 
-// Footer: how the score is computed, and where the naive algorithms the programs follow are written.
+// Method page (#methode): how the score is computed, the rules of each table, and the references.
 function repoUrl(path, dir) {
   const s = ALL.source;
   if (!s) return '';
   const ref = sel.tag || s.ref;
   return `${s.web}/${s.gitlab ? '-/' : ''}${dir ? 'tree' : 'blob'}/${encodeURIComponent(ref)}/${(s.prefix + path).split('/').map(encodeURIComponent).join('/')}`;
 }
-function renderFooter(rows, metWord) {
+function renderMethod() {
   const link = (url, text) => url ? `<a href="${esc(url)}" target="_blank" rel="noopener">${esc(text)}</a>` : esc(text);
-  const tbl = state.tbl;
-  const specs = sel.tag ? '' : rows.map(r => link(repoUrl(`algos/${r.algo}/${tbl}/README.md`), r.algo)).join(', ');
+  const specs = sel.tag ? '' : ['multi', 'single'].filter(k => D.tables[k]).map(k => `<li>Algorithmes naïfs du tableau ${TBL_NAME[k]} : ${D.tables[k].map(r => link(repoUrl(`algos/${r.algo}/${k}/README.md`), r.algo)).join(', ')}</li>`).join('');
   const max = D.maxTime;
   document.getElementById('foot').innerHTML = `
 <h2>Calcul du score</h2>
-<p>Pour chaque benchmark, le ${esc(metWord)} de chaque langage est divisé par le meilleur ${esc(metWord)} du benchmark ;
+<p>Pour chaque benchmark, le temps (ou la mémoire) de chaque langage est divisé par le meilleur du benchmark ;
 le score d'un langage est la moyenne géométrique de ces rapports. ×1 voudrait dire premier partout ; ×2, deux fois plus lent que le meilleur en moyenne.
 Chaque benchmark pèse autant quelle que soit sa durée, et « deux fois plus lent » coûte autant partout (Fleming et Wallace, 1986).
 Chaque cellule est le meilleur programme du langage, à la médiane des exécutions mesurées par hyperfine.${max ? ` Un programme qui échoue ou dépasse ${max} s est compté ${max} s : le score du langage est alors un minimum (≥).` : ''}
@@ -218,9 +225,34 @@ Un † signale un langage dont la bibliothèque standard n'offre pas ce que l'al
 <p>Dans chaque tableau, tous les langages suivent le même algorithme naïf, décrit dans le <code>README.md</code> du tableau : la même structure de calcul,
 les structures de données et bibliothèques standard du langage, sans astuce d'optimisation propre à une implémentation.
 Le benchmark compare ainsi les langages, leurs compilateurs et leurs runtimes sur le même travail, et non le talent ou le temps passé par l'auteur de chaque programme.
-En multi-thread, chaque programme découpe le travail en blocs contigus statiques sur des threads standard créés puis attendus ; threadring et virtualthreads mesurent eux les tâches légères standard du langage.</p>
+En multi-thread, chaque programme découpe le travail en blocs contigus statiques sur des threads standard créés puis attendus ; threadring et virtualthreads mesurent eux les tâches légères standard du langage.
+</p>
+${D.tables.opt ? `<h2>Le tableau optimisé</h2>
+<p>Il a son propre classement. Chaque programme suit le même algorithme naïf que le mono-thread et produit la même sortie à l'octet près, mais il peut en plus utiliser sept familles de features que le langage fournit lui-même.
+Il mesure ce que chaque langage permet pour l'algorithme, et plus seulement son compilateur et son runtime à code égal.</p>
+<ol>
+<li><b>Régions et arènes</b> du langage ou de sa bibliothèque standard, vidées et réutilisées : <code>region</code> en Tenor, <code>ArenaAllocator</code> et <code>FixedBufferAllocator</code> en Zig, <code>obstack</code> en C. Sont aussi permises les annotations qui allègent la gestion mémoire standard (<code>{.acyclic.}</code> en Nim). Les autres langages gardent leur gestion mémoire par défaut.</li>
+<li><b>Parallélisme standard</b> : threads, pools, découpage dynamique, threads légers (goroutines, threads virtuels Java, <code>VirtualThread</code> de Tenor), OpenMP en C, <code>multiprocessing</code> en Python. Pas plus de threads de calcul que <code>BENCH_CPU</code>.</li>
+<li><b>Calcul à la compilation</b> de tables d'aide et de constantes, par le compilateur seul (<code>comptime</code> en Zig, <code>const fn</code> en Rust, <code>const</code> en Nim) et jamais d'une partie de la sortie. La génération de code par un programme à part est exclue.</li>
+<li><b>Disposition mémoire</b> : types valeur, tableaux de structures ou structures de tableaux (<code>new&lt;aos&gt;</code> / <code>new&lt;soa&gt;</code> de Tenor), <code>__slots__</code> en Python, ordre et taille des champs.</li>
+<li><b>Contrôle de l'inlining</b> : <code>inline</code>, <code>#[inline(always)]</code>, <code>AggressiveInlining</code>, <code>{.inline.}</code>…</li>
+<li><b>Informations d'aliasing</b> : <code>restrict</code> en C, <code>noalias</code> en Zig, <code>{.noalias.}</code> en Nim.</li>
+<li><b>Génériques monomorphisés</b> plutôt que des objets boxés, avec les collections de la bibliothèque standard.</li>
+</ol>
+<h3>Restent interdits</h3>
 <ul>
-${specs ? `<li>Algorithmes naïfs du tableau ${tbl === 'multi' ? 'multi-thread' : 'mono-thread'} : ${specs}</li>` : ''}
+<li>changer l'algorithme ou sauter du travail ;</li>
+<li>un allocateur, un pool d'objets, une arène, une table ou une fonction de hachage, ou un ordonnanceur écrits à la main ;</li>
+<li>une bibliothèque tierce non admise dans le mono-thread ;</li>
+<li>le SIMD écrit à la main ;</li>
+<li>le réglage du ramasse-miettes ou du runtime ;</li>
+<li>des options de compilation différentes.</li>
+</ul>
+<p>Un portage d'une optimisation d'un langage à un autre n'est gardé que s'il gagne à la mesure.</p>` : ''}
+<h2>Références</h2>
+<ul>
+${specs}
+${D.tables.opt && !sel.tag ? `<li>${link(repoUrl('algos/OPT.md'), 'Règles du tableau optimisé')} : les sept familles en détail, ce que chaque benchmark exploite, et les portages gardés ou écartés avec leur mesure</li>` : ''}
 <li>${link(repoUrl('README.md'), 'Fonctionnement du banc de mesure')} (compilation, vérification des sorties, mesure)</li>
 <li>${link('https://benchmarksgame-team.pages.debian.net/benchmarksgame/', 'The Computer Language Benchmarks Game')}, d'où viennent la plupart des algorithmes</li>
 <li>${link('https://doi.org/10.1145/5666.5673', 'Fleming et Wallace, « How not to lie with statistics: the correct way to summarize benchmark results », CACM, 1986')}</li>
@@ -249,7 +281,7 @@ function render() {
   });
   const scored = langs.filter(([l]) => score[l].n).map(([l, name]) => ({l, name, g: Math.exp(score[l].log / score[l].n), cnt: score[l].n, slow: score[l].slow})).sort((a, b) => a.g - b.g);
   const fmtG = (x, d = 2) => '×' + x.g.toFixed(d).replace('.', ',');
-  const label = state.tbl === 'multi' ? 'multi-thread' : 'mono-thread';
+  const label = TBL_NAME[state.tbl];
   const metWord = state.met === 'wall' ? 'temps' : state.met === 'cpu' ? 'temps CPU' : 'mémoire';
   const top = scored.filter(x => fmtG(x) === fmtG(scored[0] || {g: 0}));
   document.getElementById('title').textContent = scored.length
@@ -257,7 +289,7 @@ function render() {
     : 'Aucun résultat ' + label;
   document.getElementById('gridh').textContent = m.h;
   document.getElementById('podh').textContent = `Score par langage, ${metWord}`;
-  renderFooter(rows, metWord);
+  renderMethod();
   // Colors of the scores as in the grid: dense ranking on the shown scores (equal scores share a
   // place), 1st, 2nd and 3rd, and "last" for the worst score unless every score is equal.
   const shownG = [...new Set(scored.map(x => fmtG(x)))];
@@ -294,14 +326,24 @@ function render() {
 }
 
 function facts() {
+document.querySelector('#tbl button[data-v="opt"]').hidden = !D.tables.opt;
 const counts = Object.values(D.tables).flat().flatMap(r => r.programs.map(p => p.runs));
 const minRuns = Math.min(...counts), maxRuns = Math.max(...counts);
 const samples = counts.length === 0 ? '' : `médianes de ${minRuns === maxRuns ? minRuns : `${minRuns} à ${maxRuns}`} exécutions (hyperfine)`;
-const cpu = D.cpu ? `${D.cpu} cœurs en multi-thread` : '';
+const cpu = D.cpu ? `${D.cpu} cœurs en multi-thread et optimisé` : '';
 document.getElementById('ver').classList.toggle('past', !!sel.tag);
 document.getElementById('old').textContent = sel.tag ? `Vous regardez le rapport du tag ${sel.tag}` + (sel.tagDate ? ` (${sel.tagDate})` : '') + ', pas les derniers résultats.' : '';
 document.getElementById('facts').textContent = [D.model, cpu, D.date && `résultats du ${D.date}`, samples].filter(Boolean).join(' · ');
 }
+// The method page: same file, shown instead of the results when the URL ends with #methode.
+function route() {
+  const doc = location.hash === '#methode';
+  for (const el of document.querySelectorAll('.rep')) el.hidden = doc;
+  document.getElementById('doc').hidden = !doc;
+  window.scrollTo(0, 0);
+}
+window.addEventListener('hashchange', route);
+route();
 const pick = document.getElementById('pick');
 // One pill: the version alone, or, when git tags were embedded, a select of the versions styled as the pill.
 const vlabel = v => v.tag ? (v.data.version && v.data.version !== v.tag.replace(/^v/, '') ? `${v.tag} (version ${v.data.version})` : `Version ${v.tag.replace(/^v/, '')}`) + ' · tag' : (v.data.version ? `Version ${v.data.version}` : 'Derniers résultats') + ' · actuelle';

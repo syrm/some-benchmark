@@ -8,7 +8,7 @@ import collections, io, json, os, pathlib, re, shlex, subprocess, sys, tarfile, 
 ROOT = pathlib.Path(__file__).resolve().parent
 ALGOS = ROOT / 'algos'   # one directory per algorithm
 # Version of the report, shown on the page.
-VERSION = '1.5'
+VERSION = '1.6'
 CPU = sys.argv[1] if len(sys.argv) > 1 and sys.argv[1] else ''
 OUT = ROOT / (sys.argv[2] if len(sys.argv) > 2 else 'report.html')
 SUFFIX = f'-cpu{CPU}' if CPU else ''
@@ -29,7 +29,7 @@ def table_rows(table):
     for algo in ORDER + found:
         bins = ALGOS / algo / 'bin'
         # bench.sh names every table with the CPU budget: results-{multi,single}-cpuN, results-cpuN.
-        names = ['results-single'] if table == 'single' else ['results-multi', 'results']
+        names = {'single': ['results-single'], 'opt': ['results-opt']}.get(table, ['results-multi', 'results'])
         for name in names:
             f = bins / f'{name}{SUFFIX}.json'
             if not f.exists():
@@ -107,7 +107,7 @@ EXTENSIONS = {'c': '.c', 'go': '.go', 'zig': '.zig', 'nim': '.nim', 'csharp': '.
 def source_paths(algo, files, content_of):
     """Label -> (path of its source, True if a directory), from the files of an algorithm (paths
     relative to the examples directory), with the labels bench.sh gives: ALGO/single/LANG is
-    LANG-single, ALGO/multi/LABEL is LABEL. The main .tenor file of a Tenor directory, src/main.rs
+    LANG-single, ALGO/opt/LANG is LANG-opt, ALGO/multi/LABEL is LABEL. The main .tenor file of a Tenor directory, src/main.rs
     of a Cargo crate, the only source of the other languages. An older commit without single/ and
     multi/ (a tag replayed by report.py) is read by legacy_source_paths. The algorithm is
     algos/ALGO, or ALGO at the top in a commit before algos/."""
@@ -117,10 +117,10 @@ def source_paths(algo, files, content_of):
     out = {}
     depth = base.count('/') + 1   # index of single/multi in a split path
     dirs = {tuple(f.split('/')[depth:depth + 2]) for f in files
-            if f.startswith(base + '/') and f.count('/') >= depth + 2 and f.split('/')[depth] in ('single', 'multi')}
+            if f.startswith(base + '/') and f.count('/') >= depth + 2 and f.split('/')[depth] in ('single', 'multi', 'opt')}
     for table, d in dirs:
         lang = d.split('-')[0]
-        label = f'{lang}-single' if table == 'single' else d
+        label = f'{lang}-{table}' if table in ('single', 'opt') else d
         prog = f'{base}/{table}/{d}'
         if lang == 'tenor':
             out[label] = main_source(prog, files, content_of)
@@ -368,14 +368,15 @@ def lang_info(rows):
 
 multi, t1 = table_rows('multi')
 single, t2 = table_rows('single')
+opt, t3 = table_rows('opt')
 if not multi and not single:
     sys.exit(f'no results{SUFFIX}.json found: run make bench first')
-models = {row['model'] for row in multi + single}
+models = {row['model'] for row in multi + single + opt}
 model = models.pop() if len(models) == 1 else 'modèles multiples ou non renseignés'
 data = {'version': VERSION, 'cpu': CPU, 'model': model or 'modèle CPU non renseigné',
-        'date': time.strftime('%Y-%m-%d', time.localtime(max(t1, t2))),
+        'date': time.strftime('%Y-%m-%d', time.localtime(max(t1, t2, t3))),
         # MAX_TIME of the benches, recorded in .env (results without it were made with the old default, 60 s).
-        'maxTime': max(float(r['env'].get('MAX_TIME') or 60) for r in multi + single), 'langs': LANGS, 'tables': {'multi': multi, 'single': single}}
+        'maxTime': max(float(r['env'].get('MAX_TIME') or 60) for r in multi + single + opt), 'langs': LANGS, 'tables': {'multi': multi, 'single': single, **({'opt': opt} if opt else {})}}
 def program_texts(name):
     """Lines "algo label: text" of a file of the examples directory: {(algo, label): text}."""
     out = {}
@@ -389,7 +390,7 @@ def program_texts(name):
 # Notes of report-notes.txt, and the programs report-exclude.txt leaves out of the ranking (shown in
 # the details only, with the reason).
 notes, excluded = program_texts('report-notes.txt'), program_texts('report-exclude.txt')
-for r in multi + single:
+for r in multi + single + opt:
     for p in r['programs']:
         if (r['algo'], p['name']) in notes:
             p['note'] = notes[(r['algo'], p['name'])]
@@ -397,7 +398,7 @@ for r in multi + single:
             p['excluded'] = excluded[(r['algo'], p['name'])]
 
 # Share of the CPU time spent in libraries of other languages (bench.sh foreign, perf).
-for r in multi + single:
+for r in multi + single + opt:
     f = ALGOS / r['algo'] / 'bin' / 'foreign.json'
     try:
         shares = json.loads(f.read_text()) if f.exists() else {}
@@ -408,8 +409,8 @@ for r in multi + single:
             s = shares[p['name']]
             p['foreign'] = {'pct': s['foreign'], 'unknown': s['unknown'], 'libs': s['libs']}
 
-data['langInfo'] = lang_info(multi + single)
-for p in (p for r in multi + single for p in r['programs']):
+data['langInfo'] = lang_info(multi + single + opt)
+for p in (p for r in multi + single + opt for p in r['programs']):
     p.pop('build', None)   # summarized per language in langInfo; not shown per program
 attach_sources(data, lambda algo: [str(f.relative_to(ROOT)) for f in (ALGOS / algo).rglob('*')
                                    if f.is_file() and 'bin' not in f.relative_to(ALGOS).parts[1:2]

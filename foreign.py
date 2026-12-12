@@ -113,8 +113,14 @@ def merge(path):
     for line in sys.stdin:
         if line.strip():
             shares.update(json.loads(line))
+    # Programs profiled now replace their entry; the others (LANGS, FILTER, TABLE) are kept.
+    try:
+        with open(path) as f:
+            kept = json.load(f)
+    except (OSError, ValueError):
+        kept = {}
     with open(path, 'w') as f:
-        json.dump(dict(sorted(shares.items())), f, indent=1)   # libs stay by decreasing share
+        json.dump(dict(sorted({**kept, **shares}.items())), f, indent=1)   # libs stay by decreasing share
     for label, v in sorted(shares.items(), key=lambda kv: -kv[1]['foreign']):
         libs = ', '.join(f'{k} {p} %' for k, p in v['libs'].items())
         print(f"  {label:20} étranger {v['foreign']:5.1f} %  inconnu {v['unknown']:4.1f} %"

@@ -1,0 +1,15 @@
+/** Formats like C printf("%.9f") for the magnitudes used by the benchmarks. */
+public final class Fixed {
+    private Fixed() { }
+
+    public static String nine(fp64 x) {
+        boolean negative = x < 0.0;
+        fp64 a = negative ? -x : x;
+        int64 r = (int64) Math.floor(a * 1000000000.0 + 0.5);
+        String frac = "" + (r % 1000000000);
+        while (frac.length() < 9) {
+            frac = "0" + frac;
+        }
+        return (negative ? "-" : "") + (r / 1000000000) + "." + frac;
+    }
+}

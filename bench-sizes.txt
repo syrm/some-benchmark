@@ -1,5 +1,5 @@
 # Sizes of `make bench`, one line per algorithm:
-#   algo | multi-thread size | single-thread size | table
+#   algo | multi-thread size | single-thread size | table | optimized size
 #
 # The sizes are written by `make calibrate`: the size of the ladder of bench.sh on which the
 # fastest implementation of the table runs closest to ~1 s (CALIBRATE_MS); implementations slower than
@@ -9,21 +9,23 @@
 #
 # The single-thread table measures the programs of ALGO/single/ (label LANG-single), which all
 # follow the plain algorithm of ALGO/single/README.md; the multi-thread table the programs of
-# ALGO/multi/. The last column is "all" for one table of every implementation (programs
+# ALGO/multi/. The table column is "all" for one table of every implementation (programs
 # single-threaded by design, or concurrency benchmarks), at the multi-thread size; else empty.
-bignums        | -        | 20      |
-binarytrees    | 19       | 18      | 
-fannkuchredux  | 11       | 10      | 
-fasta          | 10000000 | 5000000 | 
-jsonparse      | -        | 100000  | 
-jsonserialize  | -        | 100000  | 
-knucleotide    | 2500000  | 1000000 | 
-mandelbrot     | 4000     | 2000    | 
-nbody          | -        | 10000000 | 
-pidigits       | -        | 10000   | 
-regexredux     | 5000000  | 2500000 | 
-revcomp        | 25000000 | 25000000 | 
-spectralnorm   | 5500     | 3000    | 
-threadring     | 5000000  | -       | all
-virtualthreads | 1000000  | -       | all
-zstd           | -        | 8 1     | 
+# The last column is the size of the optimized table: the programs of ALGO/opt/ (label LANG-opt),
+# the same algorithm with the features allowed by algos/OPT.md.
+bignums        | -        | 20       |     | 20
+binarytrees    | 19       | 18       |     | 20
+fannkuchredux  | 11       | 10       |     | 11
+fasta          | 10000000 | 5000000  |     | 25000000
+jsonparse      | -        | 100000   |     | 100000
+jsonserialize  | -        | 100000   |     | 100000
+knucleotide    | 2500000  | 1000000  |     | 2500000
+mandelbrot     | 4000     | 2000     |     | 8000
+nbody          | -        | 10000000 |     | 10000000
+pidigits       | -        | 10000    |     | 10000
+regexredux     | 5000000  | 2500000  |     | 5000000
+revcomp        | 25000000 | 25000000 |     | 25000000
+spectralnorm   | 5500     | 3000     |     | 5500
+threadring     | 5000000  | -        | all | -
+virtualthreads | 1000000  | -        | all | -
+zstd           | -        | 8 1      |     | 8 1
