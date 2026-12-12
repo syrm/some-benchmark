@@ -48,7 +48,7 @@ h1{font-size:clamp(28px,4vw,42px);line-height:1.08;letter-spacing:-.02em;margin:
 .pod h2,.grid h2{font-size:17px;margin:0 0 10px}
 .pod .r{display:grid;grid-template-columns:4.5em minmax(0,1fr) 5.5em;gap:10px;align-items:center;font-size:14px;padding:3px 0}
 .pod .bar{display:flex;height:16px;border-radius:3px;overflow:hidden;background:var(--soft)}
-.pod .bar i{display:block;height:100%}
+.pod .bar i{display:block;height:100%}.pod .bar i.c0{background:var(--mute)}
 .pod .n{color:var(--mute);font-variant-numeric:tabular-nums;white-space:nowrap}
 .grid{margin-top:32px}
 .scroll{overflow-x:auto;border:1px solid var(--line);border-radius:10px}
@@ -258,9 +258,13 @@ function render() {
   document.getElementById('gridh').textContent = m.h;
   document.getElementById('podh').textContent = `Score par langage, ${metWord}`;
   renderFooter(rows, metWord);
+  // Colors of the scores as in the grid: dense ranking on the shown scores (equal scores share a
+  // place), 1st, 2nd and 3rd, and "last" for the worst score unless every score is equal.
+  const shownG = [...new Set(scored.map(x => fmtG(x)))];
   document.getElementById('pod').innerHTML = scored.map(x => {
     const tip = `${x.name} : ${fmtG(x, 3)} sur ${x.cnt} benchmark${x.cnt > 1 ? 's' : ''}` + (x.slow ? `, dont ${x.slow} écarté${x.slow > 1 ? 's' : ''} (plus de ${D.maxTime} s) compté${x.slow > 1 ? 's' : ''} ${D.maxTime} s : score minimal` : '');
-    const cls = x === scored[0] || fmtG(x) === fmtG(scored[0]) ? 'c1' : x === scored[scored.length - 1] ? 'cl' : 'c2';
+    const place = shownG.indexOf(fmtG(x)) + 1;
+    const cls = place === 1 ? 'c1' : place === shownG.length ? 'cl' : place === 2 ? 'c2' : place === 3 ? 'c3' : 'c0';
     return `<div class="r" title="${esc(tip)}"><span>${esc(x.name)}</span><div class="bar"><i class="${cls}" style="width:${(100 / x.g).toFixed(2)}%"></i></div><span class="n">${x.slow ? '≥ ' : ''}${fmtG(x)}</span></div>`;
   }).join('');
   const head = `<thead><tr><th>Benchmark</th>${langs.map(([l, n]) => { const tip = langTip(l, n); return tip ? `<th title="${esc(tip)}"><span class="tip">${esc(n)}</span></th>` : `<th>${esc(n)}</th>`; }).join('')}</tr></thead>`;
