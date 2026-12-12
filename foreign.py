@@ -15,7 +15,9 @@ hit (self time: a library that calls back into the program does not get the time
   - unknown: user code that perf cannot name (no symbol): shown apart, as a margin of error. In a
     program without symbols (stripped), the unnamed code counts as the language when the binary
     holds none of the fingerprints of the C libraries above (their error messages).
-foreign is a percentage of all the samples. The C libraries are not foreign to a C program.
+foreign is a percentage of all the samples. The C libraries are not foreign to a C program, and the
+allocator of the libc (malloc, free...) is foreign to no program: it is the default memory
+management of most languages.
 """
 import json
 import re
@@ -49,6 +51,14 @@ FINGERPRINTS = {
 }
 # Launchers of the harness, counted with the kernel.
 HARNESS = ('timeout', 'taskset', 'mise')
+# Allocator of the libc (malloc, free... and their glibc internals): counted as the language, for
+# every language. It is the default memory management of C, Rust (Box), Zig (c_allocator), Nim...,
+# so a program is not marked foreign for allocating; the other functions of the libc stay foreign.
+LIBC_ALLOC = re.compile(
+    r'^(__libc_)?(malloc|free|cfree|realloc|calloc|memalign|aligned_alloc|posix_memalign|valloc|pvalloc|'
+    r'malloc_usable_size|reallocarray)\d*$'
+    r'|^(_int_|_mid_memalign|sysmalloc|systrim|mtrim|malloc_|tcache|unlink_chunk|arena_|__malloc_|'
+    r'alloc_perturb|_dl_early_allocate|__default_morecore|__glibc_morecore|ptmalloc_)')
 # Libraries in C++ (foreign to C as well).
 CXX = ('libstdc++', 'libc++')
 
@@ -93,6 +103,8 @@ def classify(lang, exe, dso, mode, sym, clean=False):
         return 'lang', None   # C libraries (libc, libgmp, libpcre2...) are C
     if lang == 'python' and '.cpython-' in base:
         return 'foreign', base.split('.')[0]   # extension module written in C
+    if lib_name(dso) == 'libc' and LIBC_ALLOC.match(re.sub(r'^__GI_|@.*$|\.(isra|part|constprop|cold)[.\d]*$', '', sym)):
+        return 'lang', None   # the system allocator is the default memory management of the program
     return 'foreign', lib_name(dso)
 
 

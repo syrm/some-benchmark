@@ -249,7 +249,9 @@ dans des bibliothèques écrites dans un autre langage : bibliothèques dynamiqu
 libzstd…) ou liées en statique (reconnues à leurs symboles, ou à leurs messages dans un binaire
 sans symboles). Le runtime du langage (JVM et code JIT, CLR, interpréteur CPython, runtime Go)
 compte comme le langage ; le noyau et les lanceurs du harnais ne comptent ni pour l'un ni pour
-l'autre ; les bibliothèques C ne sont pas étrangères à un programme C. Le rapport montre cette part
+l'autre ; les bibliothèques C ne sont pas étrangères à un programme C, et l'allocateur de la libc
+(`malloc`, `free`… et leurs fonctions internes) ne l'est à aucun programme : c'est la gestion
+mémoire par défaut de la plupart des langages (C, `Box` en Rust, `c_allocator` en Zig…). Le rapport montre cette part
 dans le détail de chaque ligne (colonne « Libs ext. », répartition en infobulle) et met hors
 classement tout programme au-delà de 50 %. `perf` est nécessaire (`perf_event_paranoid` ≤ 2).
 
