@@ -725,7 +725,7 @@ cmd_calibrate() {
         [[ -n ${LADDER[$ALGO]:-} ]] || { log "== $ALGO: no ladder (no argument), kept"; continue; }
         log "== calibrate $ALGO"
         if [[ $TABLE == opt ]]; then
-            # Only the optimized table: the sizes of the other tables (and their results) are kept.
+            # Only the optimized table, which takes the size of the multi or single table (below).
             multi=$SIZE_MULTI single=$SIZE_SINGLE
         elif [[ $SINGLE_LIST == all ]]; then
             multi=$(calibrate_table all) || return $?
@@ -734,12 +734,15 @@ cmd_calibrate() {
             multi=$(calibrate_table multi) || return $?
             single=$(calibrate_table single) || return $?
         fi
-        if [[ -n $TABLE && $TABLE != opt ]]; then
-            opt=$SIZE_OPT
-        elif [[ $SIZE_OPT == - && $TABLE == opt ]]; then
+        # The optimized table is not calibrated: it runs on the size of the multi-thread table (of
+        # the single-thread one when the algorithm has no multi-thread table), so that an optimized
+        # program compares with the multi and single programs of its language on the same input.
+        if [[ $SIZE_OPT == - ]]; then
             opt=-
+        elif [[ $multi != - ]]; then
+            opt=$multi
         else
-            opt=$(calibrate_table opt) || return $?
+            opt=$single
         fi
         multi=${multi//|/ } single=${single//|/ } opt=${opt//|/ }
         log "   -> multi: $multi, single: $single, opt: $opt"

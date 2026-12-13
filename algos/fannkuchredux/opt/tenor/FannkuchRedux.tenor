@@ -1,11 +1,14 @@
+// Optimized table (see algos/OPT.md): the program of the multi-thread table. The 16 x BENCH_CPU
+// blocks taken dynamically measured slower on this input (1.71 s against 1.66 s), and an
+// optimized program is never slower than the single and multi programs of its language.
+//
 import tenor.math.Numbers;
-import tenor.util.concurrent.AtomicInt64;
 
 /**
- * fannkuch-redux, optimized table (see algos/OPT.md): the algorithm of the multi-thread table, the
- * n! permutations, in the counting order of the single-thread program, cut into 16 blocks of
- * indices per thread, taken by BENCH_CPU Threads from an atomic counter (dynamic chunks); each
- * block rebuilds the generator state at its start (factorial number system).
+ * fannkuch-redux, multithreaded, the plain algorithm of the multi-thread table (see
+ * multi/README.md): the n! permutations, in the counting order of the single-thread program,
+ * split into BENCH_CPU contiguous blocks of indices, one Thread per block; each thread rebuilds
+ * the generator state at the start of its block (factorial number system).
  */
 public class FannkuchRedux {
     static final class Block implements Runnable {
@@ -102,35 +105,6 @@ public class FannkuchRedux {
         }
     }
 
-    /** Takes blocks from a shared counter until none is left. */
-    static final class Worker implements Runnable {
-        final int32 n;
-        final int64 total;
-        final int64 blocks;
-        final AtomicInt64 next;
-        final int64[] checksums;
-        final int32[] flipsOut;
-
-        Worker(int32 n, int64 total, int64 blocks, AtomicInt64 next, int64[] checksums, int32[] flipsOut) {
-            this.n = n;
-            this.total = total;
-            this.blocks = blocks;
-            this.next = next;
-            this.checksums = checksums;
-            this.flipsOut = flipsOut;
-        }
-
-        public void run() {
-            while (true) {
-                int64 b = next.addAndGet(1) - 1;
-                if (b >= blocks) {
-                    return;
-                }
-                new Block(n, total * b / blocks, total * (b + 1) / blocks, checksums, flipsOut, (int32) b).run();
-            }
-        }
-    }
-
     /** BENCH_CPU when it holds a positive number, else the logical processors available. */
     static int32 threads() {
         String value = System.getenv("BENCH_CPU");
@@ -153,24 +127,22 @@ public class FannkuchRedux {
         for (int32 i = 2; i <= n; i = i + 1) {
             total = total * (int64) i;
         }
-        int64 blocks = (int64) nt * 16;
-        int64[] checksums = new int64[(uint64) blocks];
-        int32[] flips = new int32[(uint64) blocks];
-        AtomicInt64 next = new AtomicInt64(0);
+        int64[] checksums = new int64[(uint64) nt];
+        int32[] flips = new int32[(uint64) nt];
         Thread[] running = new Thread[(uint64) nt];
         for (int32 t = 0; t < nt; t = t + 1) {
-            running[t] = new Thread(new Worker(n, total, blocks, next, checksums, flips));
+            int64 first = total * (int64) t / (int64) nt;
+            int64 last = total * (int64) (t + 1) / (int64) nt;
+            running[t] = new Thread(new Block(n, first, last, checksums, flips, t));
             running[t].start();
-        }
-        for (int32 t = 0; t < nt; t = t + 1) {
-            running[t].join();
         }
         int64 checksum = 0;
         int32 maxFlips = 0;
-        for (int64 b = 0; b < blocks; b = b + 1) {
-            checksum = checksum + checksums[b];
-            if (flips[b] > maxFlips) {
-                maxFlips = flips[b];
+        for (int32 t = 0; t < nt; t = t + 1) {
+            running[t].join();
+            checksum = checksum + checksums[t];
+            if (flips[t] > maxFlips) {
+                maxFlips = flips[t];
             }
         }
         System.out.print(checksum + "\nPfannkuchen(" + n + ") = " + maxFlips + "\n");

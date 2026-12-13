@@ -19,7 +19,7 @@
 #   make bench ALGO=fasta BENCH_CPU=4   every program on 4 threads, pinned to 4 physical cores
 #                                   (default 8; BENCH_CPU= for no limit, all processors)
 #                                   (BENCH_PIN=0: no pinning); results in bin/results-multi-cpu4.md
-#   make calibrate [ALGO=fasta]     recompute the sizes of bench-sizes.txt on this machine (TABLE=opt: only the optimized column)
+#   make calibrate [ALGO=fasta]     recompute the sizes of bench-sizes.txt on this machine (the optimized table takes the size of the multi-thread one, or of the single-thread one without a multi table)
 #   make clean                      remove the algos/*/bin/ directories
 #
 # Options: LANGS (languages: tenor c rust zig nim go java csharp python), FILTER (regex on

@@ -1,10 +1,15 @@
-# k-nucleotide, optimized table (see algos/OPT.md): the single-thread algorithm, with the seven
-# tables (k = 1, 2, 3, 4, 6, 12, 18) built at the same time, one job each taken by BENCH_CPU threads
-# (std/typedthreads) from an atomic counter, longest k first; each job writes its lines into its own
-# string, printed in order at the end. Every k-mer coded on 2 bits per nucleotide in a 64-bit key
-# and counted in a std/tables Table[uint64, int].
+# Optimized table (see algos/OPT.md): the program of the multi-thread table. The optimized
+# versions measured slower on this input (one task per k: 2.02 s; blocks of every k on a dynamic
+# queue, then the tables added up: 2.06 s; multi: 2.00 s), and an optimized program is never
+# slower than the single and multi programs of its language.
+#
+# k-nucleotide, multithreaded, the plain algorithm of the multi-thread table (see
+# multi/README.md): the single-thread algorithm, whose count of each length k is split into
+# BENCH_CPU contiguous runs of positions, one thread per run (created then joined for every k),
+# each counting into its own hash table; the main thread then adds the tables together.
+# (std/tables Table[uint64, int]).
 
-import std/[algorithm, atomics, cpuinfo, os, strutils, tables, typedthreads]
+import std/[algorithm, cpuinfo, os, strutils, tables, typedthreads]
 
 proc code(c: char): uint64 =
   case c
@@ -20,10 +25,32 @@ proc count(seq: ptr UncheckedArray[char], k, first, last: int, table: var Table[
       key = key * 4 + code(seq[i + j])
     table.mgetOrPut(key, 0) += 1
 
+type Job = object
+  seq: ptr UncheckedArray[char]
+  k, first, last: int
+  table: ptr Table[uint64, int]
+
+proc run(job: Job) {.thread.} =
+  count(job.seq, job.k, job.first, job.last, job.table[])
+
+proc threads(): int =
+  result = try: parseInt(getEnv("BENCH_CPU")) except ValueError: 0
+  if result <= 0: result = countProcessors()
+
 proc tableOf(seq: string, k: int): Table[uint64, int] =
-  result = initTable[uint64, int]()
-  if seq.len >= k:
-    count(cast[ptr UncheckedArray[char]](unsafeAddr seq[0]), k, 0, seq.len - k + 1, result)
+  let positions = max(seq.len - k + 1, 0)
+  let nt = threads()
+  var tables = newSeq[Table[uint64, int]](nt)
+  var running = newSeq[Thread[Job]](nt)
+  for t in 0 ..< nt:
+    tables[t] = initTable[uint64, int]()
+    createThread(running[t], run, Job(seq: cast[ptr UncheckedArray[char]](unsafeAddr seq[0]), k: k,
+      first: positions * t div nt, last: positions * (t + 1) div nt, table: addr tables[t]))
+  joinThreads(running)
+  result = move tables[0]
+  for t in 1 ..< nt:
+    for key, n in tables[t]:
+      result.mgetOrPut(key, 0) += n
 
 proc frequencies(output: var string, seq: string, k: int) =
   var entries: seq[(uint64, int)]
@@ -43,27 +70,6 @@ proc occurrences(output: var string, seq: string, motif: string) =
   for c in motif: key = key * 4 + code(c)
   output.add($table.getOrDefault(key, 0) & "\t" & motif & "\n")
 
-const motifs = ["GGT", "GGTA", "GGTATT", "GGTATTTTAATT", "GGTATTTTAATTTATAGT"]
-
-type Jobs = object
-  ## Job j: frequencies(1), frequencies(2), then the five motifs, each into its own text.
-  sequence: ptr string
-  texts: ptr array[7, string]
-  next: ptr Atomic[int]
-
-proc work(jobs: Jobs) {.thread.} =
-  ## Takes jobs, longest k first, until none is left.
-  while true:
-    let i = jobs.next[].fetchAdd(1, moRelaxed)
-    if i >= 7: break
-    let j = 6 - i
-    if j < 2: frequencies(jobs.texts[][j], jobs.sequence[], j + 1)
-    else: occurrences(jobs.texts[][j], jobs.sequence[], motifs[j - 2])
-
-proc threads(): int =
-  result = try: parseInt(getEnv("BENCH_CPU")) except ValueError: 0
-  if result <= 0: result = countProcessors()
-
 let input = stdin.readAll()
 var sequence = newStringOfCap(input.len)
 var inside = false
@@ -73,11 +79,9 @@ for line in input.split('\n'):
     inside = line.startsWith(">THREE")
   elif inside:
     sequence.add(line.toUpperAscii())
-var texts: array[7, string]
-var next: Atomic[int]
-next.store(0)
-var running = newSeq[Thread[Jobs]](threads())
-for t in 0 ..< running.len:
-  createThread(running[t], work, Jobs(sequence: addr sequence, texts: addr texts, next: addr next))
-joinThreads(running)
-for text in texts: stdout.write(text)
+var output = ""
+frequencies(output, sequence, 1)
+frequencies(output, sequence, 2)
+for motif in ["GGT", "GGTA", "GGTATT", "GGTATTTTAATT", "GGTATTTTAATTTATAGT"]:
+  occurrences(output, sequence, motif)
+stdout.write(output)

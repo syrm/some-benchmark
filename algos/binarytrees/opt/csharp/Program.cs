@@ -1,6 +1,12 @@
-// binary-trees, optimized table (see algos/OPT.md): the single-thread algorithm, with the trees
-// of every depth cut into chunks run by Parallel.For (at most BENCH_CPU threads, dynamic
-// chunks). .NET has no arena: each node stays a .NET object (default garbage collector).
+// Optimized table (see algos/OPT.md): the program of the multi-thread table. C# has no arena, and
+// the trees cut into chunks on Parallel.For measured slower on this input (3.40 s against 2.76 s:
+// the workers and the .NET garbage collector share the same cores), and an optimized program is
+// never slower than the single and multi programs of its language.
+//
+// binary-trees, multithreaded, the plain algorithm of the multi-thread table (see multi/README.md):
+// the single-thread algorithm, the trees of each depth shared between BENCH_CPU
+// System.Threading.Threads (contiguous blocks) for every depth; each node a .NET object.
+
 using System.Text;
 
 public static class Program
@@ -36,31 +42,30 @@ public static class Program
         var output = new StringBuilder();
         output.Append($"stretch tree of depth {stretch}\t check: {Check(BottomUp(stretch))}\n");
         var longLived = BottomUp(maxDepth);
-        int nd = (maxDepth - minDepth) / 2 + 1;
-        var chunks = new List<(int k, long count)>();
-        for (int k = 0; k < nd; k++)
+        for (int d = minDepth; d <= maxDepth; d += 2)
         {
-            long it = 1L << (maxDepth - (minDepth + 2 * k) + minDepth);
-            long cs = Math.Max(1, it / (8L * nt));
-            for (long done = 0; done < it; done += cs) chunks.Add((k, Math.Min(cs, it - done)));
-        }
-        var checks = new long[nd];
-        Parallel.For(0, chunks.Count, new ParallelOptions { MaxDegreeOfParallelism = nt },
-            () => new long[nd],
-            (i, _, local) =>
+            long iterations = 1L << (maxDepth - d + minDepth);
+            var checks = new long[nt];
+            var running = new Thread[nt];
+            for (int t = 0; t < nt; t++)
             {
-                var (k, count) = chunks[i];
-                int depth = minDepth + 2 * k;
-                long c = 0;
-                for (long j = 0; j < count; j++) c += Check(BottomUp(depth));
-                local[k] += c;
-                return local;
-            },
-            local => { lock (checks) for (int k = 0; k < nd; k++) checks[k] += local[k]; });
-        for (int k = 0; k < nd; k++)
-        {
-            int d = minDepth + 2 * k;
-            output.Append($"{1L << (maxDepth - d + minDepth)}\t trees of depth {d}\t check: {checks[k]}\n");
+                long count = iterations * (t + 1) / nt - iterations * t / nt;
+                int depth = d, slot = t;
+                running[t] = new Thread(() =>
+                {
+                    long c = 0;
+                    for (long i = 0; i < count; i++) c += Check(BottomUp(depth));
+                    checks[slot] = c;
+                });
+                running[t].Start();
+            }
+            long sum = 0;
+            for (int t = 0; t < nt; t++)
+            {
+                running[t].Join();
+                sum += checks[t];
+            }
+            output.Append($"{iterations}\t trees of depth {d}\t check: {sum}\n");
         }
         output.Append($"long lived tree of depth {maxDepth}\t check: {Check(longLived)}\n");
         Console.Out.Write(output.ToString());

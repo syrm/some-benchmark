@@ -14,9 +14,18 @@ OUT = ROOT / (sys.argv[2] if len(sys.argv) > 2 else 'report.html')
 SUFFIX = f'-cpu{CPU}' if CPU else ''
 LANGS = [('tenor', 'Tenor'), ('c', 'C'), ('rust', 'Rust'), ('zig', 'Zig'), ('nim', 'Nim'),
          ('go', 'Go'), ('java', 'Java'), ('csharp', 'C#'), ('python', 'Python')]
-ORDER = ['fannkuchredux', 'nbody', 'mandelbrot', 'fasta', 'knucleotide', 'revcomp', 'binarytrees',
-         'pidigits', 'regexredux', 'virtualthreads', 'threadring', 'jsonparse', 'jsonserialize',
-         'bignums', 'spectralnorm', 'zstd']
+# Rows of every table (and of the tagged versions) in this order: first the algorithms of all three
+# tables, so that a row holds the same algorithm from one tab to the other, then those of the single
+# and optimized tables only, then those of the multi-thread table only.
+ORDER = ['fannkuchredux', 'mandelbrot', 'fasta', 'knucleotide', 'revcomp', 'binarytrees', 'regexredux',
+         'spectralnorm',
+         'nbody', 'pidigits', 'bignums', 'jsonparse', 'jsonserialize', 'zstd',
+         'threadring', 'virtualthreads']
+
+
+def ordered(rows):
+    """Rows sorted by ORDER (algorithms not in it last, by name)."""
+    return sorted(rows, key=lambda r: (ORDER.index(r['algo']) if r['algo'] in ORDER else len(ORDER), r['algo']))
 
 
 def read(path, default=''):
@@ -219,6 +228,7 @@ def tagged_reports():
         if not isinstance(d, dict) or 'tables' not in d:
             continue
         d.pop('history', None)
+        d['tables'] = {k: ordered(v) for k, v in d['tables'].items()}
         tree = (git('ls-tree', '-r', '--name-only', tag, '--', prefix or '.') or '').splitlines()
         tree = [f[len(prefix):] for f in tree if f.startswith(prefix)]
         attach_sources(d, lambda algo: [f for f in tree if f.startswith((algo + '/', f'algos/{algo}/'))],

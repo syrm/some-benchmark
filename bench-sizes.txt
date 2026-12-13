@@ -12,15 +12,17 @@
 # ALGO/multi/. The table column is "all" for one table of every implementation (programs
 # single-threaded by design, or concurrency benchmarks), at the multi-thread size; else empty.
 # The last column is the size of the optimized table: the programs of ALGO/opt/ (label LANG-opt),
-# the same algorithm with the features allowed by algos/OPT.md.
+# the same algorithm with the features allowed by algos/OPT.md. It is not calibrated: it is the
+# multi-thread size (the single-thread one without a multi-thread table), so that an optimized
+# program runs on the same input as the multi and single programs of its language.
 bignums        | -        | 20       |     | 20
-binarytrees    | 19       | 18       |     | 20
+binarytrees    | 19       | 18       |     | 19
 fannkuchredux  | 11       | 10       |     | 11
-fasta          | 10000000 | 5000000  |     | 25000000
+fasta          | 10000000 | 5000000  |     | 10000000
 jsonparse      | -        | 100000   |     | 100000
 jsonserialize  | -        | 100000   |     | 100000
 knucleotide    | 2500000  | 1000000  |     | 2500000
-mandelbrot     | 4000     | 2000     |     | 8000
+mandelbrot     | 4000     | 2000     |     | 4000
 nbody          | -        | 10000000 |     | 10000000
 pidigits       | -        | 10000    |     | 10000
 regexredux     | 5000000  | 2500000  |     | 5000000

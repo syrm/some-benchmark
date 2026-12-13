@@ -1,8 +1,14 @@
-// k-nucleotide, optimized table (see algos/OPT.md): the single-thread algorithm, with the seven
-// tables (k = 1, 2, 3, 4, 6, 12, 18) built at the same time, one task each on a fixed pool of
-// BENCH_CPU threads (ExecutorService), submitted longest k first; each task writes its lines into a
-// StringBuilder, printed in order at the end. Every k-mer coded on 2 bits per nucleotide in a
-// 64-bit key and counted in a HashMap<Long, Integer>.
+// Optimized table (see algos/OPT.md): the program of the multi-thread table. The optimized
+// versions measured slower on this input (one task per k: 7.6 s, the garbage collector handling
+// three large HashMaps of boxed keys at once; blocks of every k on a dynamic queue, then the
+// tables added up: 5.3 s; multi: 4.6 s), and an optimized program is never slower than the single
+// and multi programs of its language.
+//
+// k-nucleotide, multithreaded, the plain algorithm of the multi-thread table (see
+// multi/README.md): the single-thread algorithm, whose count of each length k is split into
+// BENCH_CPU contiguous runs of positions, one thread per run (created then joined for every k),
+// each counting into its own hash table; the main thread then adds the tables together.
+// (HashMap<Long, Integer>).
 
 import java.io.IOException;
 import java.util.ArrayList;
@@ -10,10 +16,6 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-import java.util.concurrent.ExecutionException;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
-import java.util.concurrent.Future;
 
 public final class KNucleotide {
     static long code(byte c) {
@@ -33,10 +35,36 @@ public final class KNucleotide {
         }
     }
 
+    static int threads() {
+        try {
+            int t = Integer.parseInt(System.getenv("BENCH_CPU"));
+            if (t > 0) return t;
+        } catch (NumberFormatException e) {
+        }
+        return Runtime.getRuntime().availableProcessors();
+    }
+
     static Map<Long, Integer> tableOf(byte[] seq, int len, int k) {
-        Map<Long, Integer> table = new HashMap<>();
-        if (len >= k) count(seq, k, 0, len - k + 1, table);
-        return table;
+        int positions = Math.max(len - k + 1, 0), nt = threads();
+        @SuppressWarnings("unchecked")
+        Map<Long, Integer>[] tables = new Map[nt];
+        Thread[] running = new Thread[nt];
+        for (int t = 0; t < nt; t++) {
+            int slot = t, first = (int) ((long) positions * t / nt), last = (int) ((long) positions * (t + 1) / nt);
+            tables[t] = new HashMap<>();
+            running[t] = new Thread(() -> count(seq, k, first, last, tables[slot]));
+            running[t].start();
+        }
+        for (Thread t : running) {
+            try {
+                t.join();
+            } catch (InterruptedException e) {
+                throw new RuntimeException(e);
+            }
+        }
+        for (int t = 1; t < nt; t++)
+            for (Map.Entry<Long, Integer> e : tables[t].entrySet()) tables[0].merge(e.getKey(), e.getValue(), Integer::sum);
+        return tables[0];
     }
 
     static void frequencies(StringBuilder out, byte[] seq, int len, int k) {
@@ -59,15 +87,6 @@ public final class KNucleotide {
         out.append(table.getOrDefault(key, 0)).append('\t').append(motif).append('\n');
     }
 
-    static int threads() {
-        try {
-            int t = Integer.parseInt(System.getenv("BENCH_CPU"));
-            if (t > 0) return t;
-        } catch (NumberFormatException e) {
-        }
-        return Runtime.getRuntime().availableProcessors();
-    }
-
     public static void main(String[] args) throws IOException {
         byte[] input = System.in.readAllBytes();
         byte[] seq = new byte[input.length];
@@ -84,30 +103,11 @@ public final class KNucleotide {
             }
             pos = end + 1;
         }
-        // Job j: frequencies(1), frequencies(2), then the five motifs; submitted longest k first.
-        String[] motifs = {"GGT", "GGTA", "GGTATT", "GGTATTTTAATT", "GGTATTTTAATTTATAGT"};
-        StringBuilder[] texts = new StringBuilder[7];
-        List<Future<?>> done = new ArrayList<>();
-        ExecutorService pool = Executors.newFixedThreadPool(threads());
-        int length = len;
-        for (int j = 6; j >= 0; j--) {
-            int job = j;
-            texts[j] = new StringBuilder();
-            done.add(pool.submit(() -> {
-                if (job < 2) frequencies(texts[job], seq, length, job + 1);
-                else occurrences(texts[job], seq, length, motifs[job - 2]);
-            }));
-        }
-        for (Future<?> f : done) {
-            try {
-                f.get();
-            } catch (InterruptedException | ExecutionException e) {
-                throw new IOException(e);
-            }
-        }
-        pool.shutdown();
         StringBuilder out = new StringBuilder();
-        for (StringBuilder t : texts) out.append(t);
+        frequencies(out, seq, len, 1);
+        frequencies(out, seq, len, 2);
+        for (String motif : new String[] {"GGT", "GGTA", "GGTATT", "GGTATTTTAATT", "GGTATTTTAATTTATAGT"})
+            occurrences(out, seq, len, motif);
         System.out.print(out);
         System.out.flush();
     }

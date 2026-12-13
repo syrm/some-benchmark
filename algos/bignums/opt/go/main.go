@@ -1,6 +1,10 @@
-// bignums, optimized table (see algos/OPT.md): the single-thread algorithm, with the 4r
-// computations (four per round, every round independent) run by BENCH_CPU goroutines taking them
-// from an atomic counter; the lines of the last round are printed. As in the single-thread table:
+// Optimized table (see algos/OPT.md): the program of the single-thread table (bignums has no
+// multi-thread table). The 4r computations on BENCH_CPU goroutines measured slower on this input
+// (3.57 s against 3.36 s: math/big allocates for every operation, and the single program already
+// runs the Go garbage collector on the other cores), and an optimized program is never slower
+// than the single and multi programs of its language.
+//
+// bignums, single-threaded, the plain algorithm of the single-thread table (see single/README.md):
 // 6000!, fib(100000), sqrt(2) and e to 1000 decimals on multiprecision integers (Newton and a
 // fixed-point series), each converted to decimal text, the whole repeated r times, with the
 // multiprecision integers of the standard library (math/big).
@@ -10,10 +14,7 @@ import (
 	"fmt"
 	"math/big"
 	"os"
-	"runtime"
 	"strconv"
-	"sync"
-	"sync/atomic"
 )
 
 func decimals(name, t string) string {
@@ -71,39 +72,15 @@ func euler() string {
 	return decimals("e", e.String())
 }
 
-func threads() int {
-	if t, err := strconv.Atoi(os.Getenv("BENCH_CPU")); err == nil && t > 0 {
-		return t
-	}
-	return runtime.NumCPU()
-}
-
 func main() {
 	r := 1
 	if len(os.Args) > 1 {
 		r, _ = strconv.Atoi(os.Args[1])
 	}
-	jobs := []func() string{factorial, fibonacci, sqrt2, euler}
-	lines := make([]string, 4)
-	var next atomic.Int64
-	var wg sync.WaitGroup
-	for t := 0; t < threads(); t++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			for {
-				j := int(next.Add(1) - 1)
-				if j >= 4*r {
-					return
-				}
-				line := jobs[j%4]()
-				if j/4 == r-1 {
-					lines[j%4] = line
-				}
-			}
-		}()
+	var lines []string
+	for i := 0; i < r; i++ {
+		lines = []string{factorial(), fibonacci(), sqrt2(), euler()}
 	}
-	wg.Wait()
 	for _, l := range lines {
 		fmt.Println(l)
 	}

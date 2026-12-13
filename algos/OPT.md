@@ -54,6 +54,15 @@ algorithme ? » (la position du Benchmarks Game, limitée à ces sept familles).
 Toutes ces features gardent l'algorithme naïf et la sortie à l'octet près : une nouvelle
 disposition ne change ni l'ordre des calculs en virgule flottante ni le nombre d'opérations.
 
+## Jamais plus lent que le single ou le multi
+
+Le tableau optimisé tourne sur la même entrée que le multi (la taille du multi dans
+`bench-sizes.txt`, celle du single quand l'algorithme n'a pas de multi ; `make calibrate` ne
+calibre pas ce tableau). Un programme optimisé n'est **jamais plus lent que le meilleur des
+programmes single et multi de son langage** sur cette entrée : quand sa feature perd à la mesure
+(hyperfine, même machine, seconde mesure à l'ordre inversé si l'écart est proche du bruit), il
+reprend le meilleur de ces deux programmes, et son en-tête le dit.
+
 ## Toujours interdit
 
 - Changer l'algorithme ou sauter du travail : chaque répétition, chaque arbre, chaque tirage
@@ -78,15 +87,15 @@ lui donne), si bien que les threads libres prennent le reste quand une tâche es
 
 | Benchmark | Features utilisées |
 |---|---|
-| binarytrees | arbres d'une même profondeur groupés en blocs pris un par un ; une région par arbre en Tenor, un `FixedBufferAllocator` par thread vidé après chaque arbre en Zig (l'`ArenaAllocator`, protégé par des atomiques, est environ 4 fois plus lent), un `obstack` par thread en C ; allocateur par défaut ailleurs, avec `__slots__` en Python (-13 %) et `{.acyclic.}` sur le nœud en Nim (ORC ne cherche pas de cycle dans un arbre, -10 %) |
-| fannkuchredux | `16 × BENCH_CPU` blocs de permutations pris un par un |
+| binarytrees | arbres d'une même profondeur groupés en blocs pris un par un ; une région par arbre en Tenor, un `FixedBufferAllocator` par thread vidé après chaque arbre en Zig (l'`ArenaAllocator`, protégé par des atomiques, est environ 4 fois plus lent), un `obstack` par thread en C ; allocateur par défaut ailleurs, avec `__slots__` en Python (-13 %) et `{.acyclic.}` sur le nœud en Nim (ORC ne cherche pas de cycle dans un arbre, -10 %) ; C# : le programme multi (ses blocs sur `Parallel.For` : 3,40 s contre 2,76 s, les workers et le ramasse-miettes de .NET se partagent les mêmes cœurs) |
+| fannkuchredux | `16 × BENCH_CPU` blocs de permutations pris un par un ; Tenor et Zig : le programme multi (les blocs dynamiques : 1,71 s contre 1,66 s en Tenor, 1,89 s contre 1,85 s en Zig) |
 | fasta | Zig, Rust et Nim : le single avec, calculée à la compilation, une table qui donne pour chaque tirage possible (139 968) la lettre tirée ; C, Java, C#, Python et Tenor : la mise en forme du multi sur un pool, avec en Tenor l'alphabet en tableau de `struct Symbol` créé `new<aos>` (-4 % face à deux tableaux séparés ; `new<soa>` : +9 %), de même en C avec `struct Symbol` (-3,8 %, mais +8 % en Go et rien de net en C#, où il n'a pas été gardé) ; en C#, `RandomNext()` est inliné sur demande (`AggressiveInlining`, -3 %) ; Go : le programme multi. Paralléliser la version à table de Zig, Rust et Nim ne gagne rien : le générateur, séquentiel, fait 1,35 s des 1,50 s |
-| knucleotide | les 7 tâches (2 tables de fréquences, 5 motifs) prises une par une, les plus longues d'abord, chacune écrivant dans son propre tampon, affichées dans l'ordre |
+| knucleotide | deux découpages mesurés, le plus rapide gardé par langage. « Une tâche par k » : les 7 tâches (2 tables de fréquences, 5 motifs) prises une par une, les plus longues d'abord, chacune comptant sa table entière : gardé en Rust, Zig et Tenor. « Blocs » : les positions de chaque k coupées en `BENCH_CPU` blocs comptés chacun dans sa propre table, tous pris dans une même file, les plus longs d'abord, puis les tables de blocs de chaque k additionnées en une table complète, la plus grosse d'abord : gardé en C, C# et Python. Nim, Go et Java : le programme multi, aucun des deux ne le bat (une tâche par k : la table k = 18 comptée sur un seul thread, et en Go et Java trois grosses tables d'objets à la fois pour le ramasse-miettes, jusqu'à 1,7 fois le multi en Java). Chaque tâche écrit dans son propre tampon, affiché dans l'ordre |
 | mandelbrot | `64 × BENCH_CPU` blocs de lignes pris un par un |
 | regexredux | les 10 tâches (9 variantes, les remplacements) prises une par une, la tâche 0 d'abord |
-| revcomp | les blocs de lignes du multi sur un pool en C (OpenMP), Java et C#, et sur un `multiprocessing.Pool` en Python (2,4 fois plus rapide que ses threads bloqués par le GIL, mais encore au-delà de 10 s) ; ailleurs le programme multi : trois séquences et un temps dominé par les entrées-sorties, un pool n'y gagne rien |
-| spectralnorm | les produits matrice-vecteur sur un pool en C (OpenMP), Java, C#, Python et Tenor ; en C#, `A(i, j)` est inliné sur demande (`AggressiveInlining`, -12 %) ; Rust, Go, Zig et Nim : le programme multi (pool persistant non codé, voir plus bas) |
-| bignums | les `4 × r` calculs (4 par répétition, répétitions indépendantes) pris un par un ; les lignes de la dernière répétition sont affichées |
+| revcomp | les blocs de lignes du multi sur un pool en C (OpenMP), et sur un `multiprocessing.Pool` en Python (2,4 fois plus rapide que ses threads bloqués par le GIL, mais encore au-delà de 10 s) ; ailleurs le programme multi : trois séquences et un temps dominé par les entrées-sorties, un pool n'y gagne rien (mesuré en C# : 1,17 s contre 1,14 s ; en Java : 2,16 s contre 2,14 s) |
+| spectralnorm | les produits matrice-vecteur sur un pool en C (OpenMP), Java, C# et Python ; Tenor : le programme multi (son pool : 1,21 s contre 1,17 s) ; en C#, `A(i, j)` est inliné sur demande (`AggressiveInlining`, -12 %) ; Rust, Go, Zig et Nim : le programme multi (pool persistant non codé, voir plus bas) |
+| bignums | les `4 × r` calculs (4 par répétition, répétitions indépendantes) pris un par un ; les lignes de la dernière répétition sont affichées ; Go : le programme single (ses goroutines : 3,57 s contre 3,36 s, `math/big` alloue à chaque opération et le single occupe déjà les autres cœurs avec le ramasse-miettes) |
 | jsonparse | les 10 analyses-parcours prises une par une ; les totaux de la dernière sont affichés ; en Zig, chaque thread analyse dans sa propre `ArenaAllocator`, vidée après chaque round sans rendre sa mémoire (`reset(.retain_capacity)`, -7,5 %) |
 | jsonserialize | les 10 constructions-écritures prises une par une ; le générateur du document devient propre à chaque thread en C (`_Thread_local`), C# (`[ThreadStatic]`) et Java (un objet par document) ; en Zig, l'arène de construction est propre au thread et vidée après chaque round sans rendre sa mémoire, au lieu d'une arène neuve par round (-19,8 %) |
 | zstd | les deux corpus générés d'abord, dans l'ordre (un seul générateur), puis les 4 couples (corpus, niveau) pris un par un, chacun avec ses contextes et ses tampons ; les lignes sont affichées dans l'ordre du single |

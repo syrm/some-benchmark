@@ -1,7 +1,10 @@
 /* k-nucleotide, optimized table (see algos/OPT.md): the single-thread algorithm, with the seven
- * tables (k = 1, 2, 3, 4, 6, 12, 18) built at the same time, one task each on an OpenMP loop of
- * BENCH_CPU threads (schedule dynamic, longest first), each writing its lines into a memory stream
- * (open_memstream) printed in order at the end. Sequence THREE read from standard input; for each
+ * tables (k = 1, 2, 3, 4, 6, 12, 18) built at the same time in two OpenMP loops of BENCH_CPU threads
+ * (schedule dynamic): first the positions of every k cut into BENCH_CPU blocks, each counted into a
+ * table of its own, all the blocks taken one by one, longest k first; then for every k, largest
+ * first, its block tables added into one complete table, whose lines go into a memory stream
+ * (open_memstream) printed in order at the end. No table is counted on a single thread, and the
+ * threads stay busy until the last block. Sequence THREE read from standard input; for each
  * length k, every k-mer coded
  * on 2 bits per nucleotide in a 64-bit key (a loop of k at every position) and counted in a hash
  * table. C has no standard hash table: Table below is a plain open-addressing table (linear
@@ -59,9 +62,11 @@ static void count(const unsigned char *seq, int k, size_t first, size_t last, Ta
     }
 }
 
-static void table_of(const unsigned char *seq, size_t len, int k, Table *t) {
-    table_init(t);
-    if (len >= (size_t)k) count(seq, k, 0, len - k + 1, t);
+/* Adds the counts of table b into table a, then frees b. */
+static void merge(Table *a, Table *b) {
+    for (size_t i = 0; i <= b->mask; i++)
+        if (b->slots[i].count != 0) table_add(a, b->slots[i].key, b->slots[i].count);
+    free(b->slots);
 }
 
 static int by_count(const void *a, const void *b) {
@@ -70,9 +75,7 @@ static int by_count(const void *a, const void *b) {
     return x->key < y->key ? -1 : x->key > y->key;
 }
 
-static void frequencies(FILE *out, const unsigned char *seq, size_t len, int k) {
-    Table t;
-    table_of(seq, len, k, &t);
+static void frequencies(FILE *out, Table t, size_t len, int k) {
     Entry *e = malloc(t.size * sizeof(Entry));
     size_t n = 0;
     for (size_t i = 0; i <= t.mask; i++)
@@ -90,10 +93,8 @@ static void frequencies(FILE *out, const unsigned char *seq, size_t len, int k) 
     free(t.slots);
 }
 
-static void occurrences(FILE *out, const unsigned char *seq, size_t len, const char *motif) {
+static void occurrences(FILE *out, Table t, const char *motif) {
     int k = (int)strlen(motif);
-    Table t;
-    table_of(seq, len, k, &t);
     uint64_t key = 0;
     for (int j = 0; j < k; j++) key = key * 4 + (uint64_t)code[(unsigned char)motif[j]];
     fprintf(out, "%u\t%s\n", table_get(&t, key), motif);
@@ -131,13 +132,26 @@ int main(void) {
     const char *motifs[] = {"GGT", "GGTA", "GGTATT", "GGTATTTTAATT", "GGTATTTTAATTTATAGT"};
     char *text[7];
     size_t size_of[7];
-    /* Job j: frequencies(1), frequencies(2), then the five motifs; the longest k first. */
-    #pragma omp parallel for num_threads(threads()) schedule(dynamic, 1)
+    /* Job j: frequencies(1), frequencies(2), then the five motifs, of length k_of[j]. */
+    int k_of[7] = {1, 2, 3, 4, 6, 12, 18}, nt = threads();
+    Table *tables = malloc(7 * (size_t)nt * sizeof(Table));   /* tables[j * nt + b]: block b of job j */
+    /* Counting: block b of job j covers the positions n*b/nt .. n*(b+1)/nt, longest k first. */
+    #pragma omp parallel for num_threads(nt) schedule(dynamic, 1)
+    for (int i = 0; i < 7 * nt; i++) {
+        int j = 6 - i / nt, b = i % nt, k = k_of[j];
+        size_t n = len >= (size_t)k ? len - k + 1 : 0;
+        table_init(&tables[j * nt + b]);
+        count(seq, k, n * b / nt, n * (b + 1) / nt, &tables[j * nt + b]);
+    }
+    /* Adding up: the block tables of each job into one complete table, largest first. */
+    #pragma omp parallel for num_threads(nt) schedule(dynamic, 1)
     for (int i = 0; i < 7; i++) {
         int j = 6 - i;
+        Table *t = &tables[j * nt];
+        for (int b = 1; b < nt; b++) merge(t, &tables[j * nt + b]);
         FILE *out = open_memstream(&text[j], &size_of[j]);
-        if (j < 2) frequencies(out, seq, len, j + 1);
-        else occurrences(out, seq, len, motifs[j - 2]);
+        if (j < 2) frequencies(out, *t, len, j + 1);
+        else occurrences(out, *t, motifs[j - 2]);
         fclose(out);
     }
     for (int j = 0; j < 7; j++) {

@@ -1,7 +1,9 @@
 # k-nucleotide, optimized table (see algos/OPT.md): the single-thread algorithm, with the seven
-# tables (k = 1, 2, 3, 4, 6, 12, 18) built at the same time, one task each on a multiprocessing.Pool
-# of BENCH_CPU processes (the GIL does not hold them back), submitted longest k first; each task
-# returns its lines, printed in order at the end. Every k-mer coded on 2 bits per nucleotide in an
+# tables (k = 1, 2, 3, 4, 6, 12, 18) built at the same time: the positions of every k cut into
+# BENCH_CPU blocks, each counted into a dict of its own by a multiprocessing.Pool of BENCH_CPU
+# processes (the GIL does not hold them back), all the blocks submitted longest k first; then for
+# every k the block tables, sent back to the main process, are added into one complete table,
+# whose lines are printed in order. Every k-mer coded on 2 bits per nucleotide in an
 # integer key and counted in a dict.
 
 import multiprocessing
@@ -19,15 +21,8 @@ def count(seq, k, first, last, table):
         table[key] = table.get(key, 0) + 1
 
 
-def table_of(seq, k):
-    table = {}
-    if len(seq) >= k:
-        count(seq, k, 0, len(seq) - k + 1, table)
-    return table
-
-
-def frequencies(out, seq, k):
-    entries = sorted(table_of(seq, k).items(), key=lambda e: (-e[1], e[0]))
+def frequencies(out, table, seq, k):
+    entries = sorted(table.items(), key=lambda e: (-e[1], e[0]))
     total = len(seq) - k + 1
     for key, n in entries:
         text = "".join("ACGT"[(key >> (2 * (k - 1 - j))) & 3] for j in range(k))
@@ -35,8 +30,7 @@ def frequencies(out, seq, k):
     out.append("\n")
 
 
-def occurrences(out, seq, motif):
-    table = table_of(seq, len(motif))
+def occurrences(out, table, motif):
     key = 0
     for c in motif.encode():
         key = key * 4 + CODE[c]
@@ -47,14 +41,19 @@ MOTIFS = ["GGT", "GGTA", "GGTATT", "GGTATTTTAATT", "GGTATTTTAATTTATAGT"]
 SEQ = None
 
 
-def job(j):
-    """Job j: frequencies(1), frequencies(2), then the five motifs; returns (j, its lines)."""
-    out = []
-    if j < 2:
-        frequencies(out, SEQ, j + 1)
-    else:
-        occurrences(out, SEQ, MOTIFS[j - 2])
-    return j, "".join(out)
+K_OF = [1, 2, 3, 4, 6, 12, 18]   # job j: frequencies(1), frequencies(2), then the five motifs
+NT = 1
+
+
+def block(i):
+    """Block b of job j (i = (6 - j) * NT + b): the positions n*b/NT .. n*(b+1)/NT counted into a
+    table of its own; returns (j, the table)."""
+    j, b = 6 - i // NT, i % NT
+    k = K_OF[j]
+    n = max(len(SEQ) - k + 1, 0)
+    table = {}
+    count(SEQ, k, n * b // NT, n * (b + 1) // NT, table)
+    return j, table
 
 
 def threads():
@@ -77,11 +76,25 @@ def main():
             inside = line.startswith(b">THREE")
         elif inside:
             seq += line.upper()
-    global SEQ
+    global SEQ, NT
     SEQ = seq   # inherited by the processes of the pool (fork)
-    with multiprocessing.Pool(threads()) as pool:
-        texts = dict(pool.imap_unordered(job, range(6, -1, -1), chunksize=1))
-    sys.stdout.write("".join(texts[j] for j in range(7)))
+    NT = threads()
+    tables = [{} for _ in range(7)]
+    with multiprocessing.Pool(NT) as pool:
+        for j, part in pool.imap_unordered(block, range(7 * NT), chunksize=1):
+            table = tables[j]
+            if not table:
+                tables[j] = part
+            else:
+                for key, n in part.items():
+                    table[key] = table.get(key, 0) + n
+    out = []
+    for j in range(7):
+        if j < 2:
+            frequencies(out, tables[j], seq, j + 1)
+        else:
+            occurrences(out, tables[j], MOTIFS[j - 2])
+    sys.stdout.write("".join(out))
 
 
 if __name__ == "__main__":

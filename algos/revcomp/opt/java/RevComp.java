@@ -1,20 +1,17 @@
-// reverse-complement, optimized table (see algos/OPT.md): the algorithm of the multi-thread table,
-// the single-thread algorithm, whose complement of each sequence is split into BENCH_CPU contiguous
-// runs of output lines, run by a fixed pool of BENCH_CPU threads (ExecutorService) for every
+// Optimized table (see algos/OPT.md): the program of the multi-thread table. The blocks of lines
+// on an ExecutorService gained nothing on this input (2.16 s against 2.14 s: three sequences and
+// a run dominated by input and output), and an optimized program is never slower than the single
+// and multi programs of its language.
+//
+// reverse-complement, multithreaded, the plain algorithm of the multi-thread table (see
+// multi/README.md): the single-thread algorithm, whose complement of each sequence is split into
+// BENCH_CPU contiguous runs of output lines, one thread per run, created then joined for every
 // sequence; reading, gathering and writing stay on the main thread.
 
 import java.io.FileDescriptor;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.OutputStream;
-
-import java.util.ArrayList;
-import java.util.List;
-import java.util.concurrent.Callable;
-import java.util.concurrent.ExecutionException;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
-import java.util.concurrent.Future;
 
 public final class RevComp {
     static final int LINE = 60;
@@ -27,8 +24,6 @@ public final class RevComp {
             out[end + l] = '\n';
         }
     }
-
-    static final ExecutorService POOL = Executors.newFixedThreadPool(threads());
 
     static int threads() {
         try {
@@ -43,15 +38,18 @@ public final class RevComp {
         int lines = (len + LINE - 1) / LINE;
         byte[] buffer = new byte[len + lines];
         int nt = threads();
-        List<Callable<Object>> parts = new ArrayList<>(nt);
+        Thread[] running = new Thread[nt];
         for (int t = 0; t < nt; t++) {
             int first = lines * t / nt, last = lines * (t + 1) / nt;
-            parts.add(Executors.callable(() -> fill(seq, len, buffer, first, last)));
+            running[t] = new Thread(() -> fill(seq, len, buffer, first, last));
+            running[t].start();
         }
-        try {
-            for (Future<Object> f : POOL.invokeAll(parts)) f.get();
-        } catch (InterruptedException | ExecutionException e) {
-            throw new IOException(e);
+        for (Thread t : running) {
+            try {
+                t.join();
+            } catch (InterruptedException e) {
+                throw new IOException(e);
+            }
         }
         out.write(buffer);
     }
@@ -81,6 +79,5 @@ public final class RevComp {
         }
         if (started) flush(out, seq, len);
         out.flush();
-        POOL.shutdown();
     }
 }

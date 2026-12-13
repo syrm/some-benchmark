@@ -1,7 +1,12 @@
-// reverse-complement, optimized table (see algos/OPT.md): the algorithm of the multi-thread table,
-// the single-thread algorithm, whose complement of each sequence is split into BENCH_CPU contiguous
-// runs of output lines, run by Parallel.For (at most BENCH_CPU threads) for every sequence;
-// reading, gathering and writing stay on the main thread.
+// Optimized table (see algos/OPT.md): the program of the multi-thread table. The blocks of lines
+// on Parallel.For measured slower on this input (1.17 s against 1.14 s: three sequences and a run
+// dominated by input and output, a pool gains nothing), and an optimized program is never slower
+// than the single and multi programs of its language.
+//
+// reverse-complement, multithreaded, the plain algorithm of the multi-thread table (see
+// multi/README.md): the single-thread algorithm, whose complement of each sequence is split into
+// BENCH_CPU contiguous runs of output lines, one thread per run, created then joined for every
+// sequence; reading, gathering and writing stay on the main thread.
 
 public static class Program
 {
@@ -29,8 +34,14 @@ public static class Program
         int lines = (len + LINE - 1) / LINE;
         byte[] buffer = new byte[len + lines];
         int nt = Threads();
-        Parallel.For(0, nt, new ParallelOptions { MaxDegreeOfParallelism = nt },
-            t => Fill(seq, len, buffer, lines * t / nt, lines * (t + 1) / nt));
+        var running = new Thread[nt];
+        for (int t = 0; t < nt; t++)
+        {
+            int first = lines * t / nt, last = lines * (t + 1) / nt;
+            running[t] = new Thread(() => Fill(seq, len, buffer, first, last));
+            running[t].Start();
+        }
+        foreach (var t in running) t.Join();
         output.Write(buffer, 0, buffer.Length);
     }
 

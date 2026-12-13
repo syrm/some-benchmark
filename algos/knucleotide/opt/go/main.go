@@ -1,8 +1,14 @@
-// k-nucleotide, optimized table (see algos/OPT.md): the single-thread algorithm, with the seven
-// tables (k = 1, 2, 3, 4, 6, 12, 18) built at the same time, one goroutine each (the Go runtime
-// runs them on BENCH_CPU threads, GOMAXPROCS), each writing its lines into a bytes.Buffer, printed
-// in order at the end. Every k-mer coded on 2 bits per nucleotide in a 64-bit key and counted in a
-// map[uint64]uint32.
+// Optimized table (see algos/OPT.md): the program of the multi-thread table. The optimized
+// versions did not beat it on this input (one goroutine per k: 3.41 s, the Go garbage collector
+// handling three large maps at once; blocks of every k on a dynamic queue, then the maps added
+// up: 2.89 s; multi: 2.89 s), and an optimized program is never slower than the single and multi
+// programs of its language.
+//
+// k-nucleotide, multithreaded, the plain algorithm of the multi-thread table (see
+// multi/README.md): the single-thread algorithm, whose count of each length k is split into
+// BENCH_CPU contiguous runs of positions, one thread per run (created then joined for every k),
+// each counting into its own hash table; the main thread then adds the tables together.
+// (map[uint64]uint32).
 package main
 
 import (
@@ -11,7 +17,9 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"runtime"
 	"sort"
+	"strconv"
 	"sync"
 )
 
@@ -37,12 +45,33 @@ func count(seq []byte, k, first, last int, table map[uint64]uint32) {
 	}
 }
 
-func tableOf(seq []byte, k int) map[uint64]uint32 {
-	table := make(map[uint64]uint32)
-	if len(seq) >= k {
-		count(seq, k, 0, len(seq)-k+1, table)
+func threads() int {
+	if t, err := strconv.Atoi(os.Getenv("BENCH_CPU")); err == nil && t > 0 {
+		return t
 	}
-	return table
+	return runtime.NumCPU()
+}
+
+func tableOf(seq []byte, k int) map[uint64]uint32 {
+	positions := max(len(seq)-k+1, 0)
+	nt := threads()
+	tables := make([]map[uint64]uint32, nt)
+	var wg sync.WaitGroup
+	for t := 0; t < nt; t++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			tables[t] = make(map[uint64]uint32)
+			count(seq, k, positions*t/nt, positions*(t+1)/nt, tables[t])
+		}()
+	}
+	wg.Wait()
+	for _, other := range tables[1:] {
+		for key, n := range other {
+			tables[0][key] += n
+		}
+	}
+	return tables[0]
 }
 
 func frequencies(out *bufio.Writer, seq []byte, k int) {
@@ -94,25 +123,11 @@ func main() {
 			seq = append(seq, bytes.ToUpper(line)...)
 		}
 	}
-	// Job j: frequencies(1), frequencies(2), then the five motifs; started longest k first.
-	motifs := []string{"GGT", "GGTA", "GGTATT", "GGTATTTTAATT", "GGTATTTTAATTTATAGT"}
-	var texts [7]bytes.Buffer
-	var wg sync.WaitGroup
-	for j := 6; j >= 0; j-- {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			out := bufio.NewWriter(&texts[j])
-			if j < 2 {
-				frequencies(out, seq, j+1)
-			} else {
-				occurrences(out, seq, motifs[j-2])
-			}
-			out.Flush()
-		}()
+	out := bufio.NewWriter(os.Stdout)
+	frequencies(out, seq, 1)
+	frequencies(out, seq, 2)
+	for _, motif := range []string{"GGT", "GGTA", "GGTATT", "GGTATTTTAATT", "GGTATTTTAATTTATAGT"} {
+		occurrences(out, seq, motif)
 	}
-	wg.Wait()
-	for j := range texts {
-		os.Stdout.Write(texts[j].Bytes())
-	}
+	out.Flush()
 }

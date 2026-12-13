@@ -1,7 +1,12 @@
-// fannkuch-redux, optimized table (see algos/OPT.md): the algorithm of the multi-thread table,
-// the n! permutations, in the counting order of the single-thread program, cut into 16 blocks of
-// indices per thread, taken by BENCH_CPU std.Threads from an atomic counter (dynamic chunks); each
-// block rebuilds the generator state at its start (factorial number system). The compatibility
+// Optimized table (see algos/OPT.md): the program of the multi-thread table. The 16 x BENCH_CPU
+// blocks taken dynamically from an atomic counter measured slower on this input (1.89 s against
+// 1.85 s), and an optimized program is never slower than the single and multi programs of its
+// language.
+//
+// fannkuch-redux, multithreaded, the plain algorithm of the multi-thread table (see
+// multi/README.md): the n! permutations, in the counting order of the single-thread program,
+// split into BENCH_CPU contiguous blocks of indices, one std.Thread per block; each thread rebuilds
+// the generator state at the start of its block (factorial number system). The compatibility
 // block at the end ports the I/O and arguments to the std.Io API of Zig 0.17.
 
 const std = @import("std");
@@ -58,19 +63,6 @@ fn block(n: usize, first: i64, last: i64, out: *Result) void {
     }
 }
 
-/// Takes blocks from the shared counter until none is left; sums their results into out.
-fn worker(n: usize, total: i64, blocks: i64, next: *std.atomic.Value(i64), out: *Result) void {
-    out.* = .{};
-    while (true) {
-        const b = next.fetchAdd(1, .monotonic);
-        if (b >= blocks) return;
-        var r: Result = .{};
-        block(n, @divTrunc(total * b, blocks), @divTrunc(total * (b + 1), blocks), &r);
-        out.checksum += r.checksum;
-        out.max_flips = @max(out.max_flips, r.max_flips);
-    }
-}
-
 /// BENCH_CPU (benchmark harness) when it holds a positive number, else the processors available.
 fn benchCpu() !usize {
     if (std.c.getenv("BENCH_CPU")) |p| {
@@ -92,10 +84,10 @@ fn originalMain() !void {
     defer allocator.free(results);
     var total: i64 = 1;
     for (2..n + 1) |i| total *= @intCast(i);
-    var next = std.atomic.Value(i64).init(0);
-    const blocks: i64 = @as(i64, @intCast(nt)) * 16;
+    const ntt: i64 = @intCast(nt);
     for (running, 0..) |*t, k| {
-        t.* = try std.Thread.spawn(.{}, worker, .{ n, total, blocks, &next, &results[k] });
+        const kk: i64 = @intCast(k);
+        t.* = try std.Thread.spawn(.{}, block, .{ n, @divTrunc(total * kk, ntt), @divTrunc(total * (kk + 1), ntt), &results[k] });
     }
     for (running) |t| t.join();
     var checksum: i64 = 0;
