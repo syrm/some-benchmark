@@ -103,7 +103,20 @@ make check ALGO=fasta
 ```
 
 Lance chaque programme avec `args.txt` (et `input.txt` sur l'entrée standard s'il existe) et
-compare sa sortie à `expected.txt` (ou `expected.bin`) octet par octet. Une sélection vide (`LANGS`/`FILTER`) est une erreur. Pour vérifier une taille de mesure, lancer `./bench.sh check-size ALGO SIZE EXPECTED` avec un oracle indépendant, les mêmes filtres et le même budget CPU. Pour imposer ce contrôle avant Hyperfine, définir `BENCH_EXPECTED` et sélectionner un seul tableau et sa taille. Sans cette variable, un chrono ne prouve pas la conformité.
+compare sa sortie à `expected.txt` (ou `expected.bin`) octet par octet. Une sélection vide (`LANGS`/`FILTER`) est une erreur.
+
+Puis `check` vérifie aussi chaque programme **à la taille de mesure de chaque tableau**
+(`make verify [ALGO=fasta]` fait seulement cette partie) : ✓ même sortie que la référence, ✗ échec
+(code de sortie d'erreur ou sortie différente), - plus lent que `MAX_TIME` (10 s, pas un échec).
+Il lance chaque programme une fois sur la taille de chaque tableau (`bench-sizes.txt`) et compare le
+SHA-256 de sa sortie à la référence de `ALGO/expected-sha256.txt` (une ligne par taille). Quand une
+taille n'a pas encore de référence, celle sur laquelle s'accordent le plus de programmes (au moins
+deux, sans égalité) est enregistrée ; si les programmes ne s'accordent pas, il faut l'écrire à la
+main. `make bench` fait le même contrôle pendant l'essai qui précède Hyperfine, sans exécution en
+plus : un programme en échec ou trop lent n’est pas mesuré : il est affiché « Échec » ou « > 10 s » dans le rapport, compte pour `MAX_TIME` dans le score et met son langage dernier de la ligne, et le SHA-256 vérifié est
+enregistré avec les résultats (« sortie vérifiée » dans le rapport). `BENCH_EXPECTED` remplace la
+référence par un fichier de sortie complet, et `./bench.sh check-size ALGO SIZE EXPECTED` compare à
+un oracle indépendant.
 
 ## Mesurer
 

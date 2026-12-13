@@ -3,6 +3,8 @@
 #   make build                      compile every implementation of every algorithm (ALGO=x: one only)
 #   make -j8 build                  same, several algorithms at a time
 #   make check ALGO=fasta           compare each output with expected.txt
+#   make verify [ALGO=fasta]        run each program once on every benchmark size and compare its
+#                                   output with ALGO/expected-sha256.txt (bench does it too)
 #   make bench ALGO=fasta           hyperfine over all implementations, in three tables: the
 #                                   programs of ALGO/multi/, those of ALGO/single/ on a smaller
 #                                   size, then those of ALGO/opt/ (sizes in bench-sizes.txt);
@@ -38,7 +40,7 @@ NATIVE_LANGS := tenor c rust zig nim
 JOBS ?= $(shell nproc)
 export LANGS FILTER HYPERFINE_OPTS JAVA_OPTS BENCH_CPU BENCH_PIN TABLE ARGS_SINGLE ARGS_OPT MAX_TIME CALIBRATE_MS TENOR_VT_STACK_RESERVE
 
-.PHONY: build check bench bench-all bench-native calibrate foreign report clean list $(addprefix build-,$(ALGOS))
+.PHONY: build check verify bench bench-all bench-native calibrate foreign report clean list $(addprefix build-,$(ALGOS))
 
 ifeq ($(ALGO),)
 build: $(addprefix build-,$(ALGOS))
@@ -52,6 +54,9 @@ $(addprefix build-,$(ALGOS)):
 check:
 	@test -n "$(ALGO)" || { echo "usage: make check ALGO=<algo>   (algos: $(ALGOS))" >&2; exit 2; }
 	@./bench.sh check $(ALGO)
+
+verify:
+	@./bench.sh verify $(ALGO)
 
 bench:
 	@test -n "$(ALGO)" || { echo "usage: make bench ALGO=<algo> [ARGS=...]   (algos: $(ALGOS))" >&2; exit 2; }

@@ -62,10 +62,14 @@ def table_rows(table):
             if digest and not re.fullmatch(r'[0-9a-f]{64}', digest):
                 sys.exit(f'{base}: invalid stdout SHA-256')
             slow = read(base.with_suffix('.slow')).split()
+            # Programs that failed (error or output other than the reference): "label<tab>reason".
+            failed = [l.split('\t', 1) for l in read(base.with_suffix('.failed')).splitlines() if l.strip()]
             env = dict(l.split('=', 1) for l in read(base.with_suffix('.env')).splitlines() if '=' in l)
             rows.append({'algo': algo, 'size': read(base.with_suffix('.size')), 'programs': progs, 'env': env,
                          'model': read(base.with_suffix('.model')), 'stdoutSha256': digest,
-                         'slow': [{'name': n, 'lang': n.split('-')[0]} for n in slow]})
+                         'slow': [{'name': n, 'lang': n.split('-')[0]} for n in slow]
+                                 + [{'name': f[0], 'lang': f[0].split('-')[0], 'failed': f[1] if len(f) > 1 else 'échec'}
+                                    for f in failed]})
             break
     return rows, newest
 
@@ -173,14 +177,15 @@ def legacy_source_paths(algo, files, content_of):
 
 
 def attach_sources(data, files_of, content_of):
-    """Sets src (path of the source) and srcDir on every program of data; files_of(algo) lists the
+    """Sets src (path of the source) and srcDir on every program of data, measured or not (slow,
+    failed); files_of(algo) lists the
     files of an algorithm, content_of(path) reads one."""
     cache = {}
     for rows in data.get('tables', {}).values():
         for r in rows:
             if r['algo'] not in cache:
                 cache[r['algo']] = source_paths(r['algo'], files_of(r['algo']), content_of)
-            for p in r['programs']:
+            for p in r['programs'] + r.get('slow', []):   # programs not measured link to their code too
                 hit = cache[r['algo']].get(p['name']) or cache[r['algo']].get(p['name'].removesuffix('-single'))
                 if hit:
                     p['src'], p['srcDir'] = hit

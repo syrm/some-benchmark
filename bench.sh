@@ -3,11 +3,16 @@
 #
 #   bench.sh list                    algorithms with reference implementations
 #   bench.sh build ALGO...           compile every implementation into ALGO/bin/
-#   bench.sh check ALGO              run each one on args.txt/input.txt and compare to expected
+#   bench.sh check ALGO              run each one on args.txt/input.txt and compare to expected, then
+#                                    once on the size of each table (as verify): failed, wrong
+#                                    output, or slower than MAX_TIME
 #   bench.sh bench ALGO [SIZE]       hyperfine over every implementation built for ALGO, in up to
 #                                    three tables: multithreaded ones on the multi-thread size, the
 #                                    single-threaded ones on a smaller size, the optimized ones on
 #                                    their own size (bench-sizes.txt)
+#   bench.sh verify [ALGO...]        run every program once on each benchmark size and compare its
+#                                    output with the reference of ALGO/expected-sha256.txt (bench
+#                                    does the same before measuring)
 #   bench.sh calibrate [ALGO...]     recompute the sizes of bench-sizes.txt for this machine
 #   bench.sh foreign [ALGO...]       profile every implementation with perf, on the sizes of bench,
 #                                    and write into ALGO/bin/foreign.json the share of its CPU
@@ -485,6 +490,8 @@ cmd_check() {
     done < <(runs_of)
     rm -f "$out"
     if (( ! checked )); then log "no matching program checked"; return 2; fi
+    # Then the benchmark sizes, where a program may also be too slow or fail with more data.
+    (( $# == 1 )) && { check_sizes || bad=1; }
     return $bad
 }
 
@@ -568,14 +575,125 @@ use_size() {
     fi
 }
 
-# Wall time of one run in ms, or "" when it fails or exceeds MAX_TIME.
+# Wall time of one run in ms; on failure, returns the exit code of the program (124: it exceeded
+# MAX_TIME). The standard output goes to the file TRIAL_OUT when it is set.
 time_run() { # command...
     local t0 t1
     t0=$(date +%s%N)
     # shellcheck disable=SC2086
-    "${RUN_PREFIX[@]}" timeout "$MAX_TIME" "$@" $RUN_ARGS <"$RUN_INPUT" >/dev/null 2>&1 || return 1
+    "${RUN_PREFIX[@]}" timeout "$MAX_TIME" "$@" $RUN_ARGS <"$RUN_INPUT" >"${TRIAL_OUT:-/dev/null}" 2>/dev/null || return $?
     t1=$(date +%s%N)
     echo $(( (t1 - t0) / 1000000 ))
+}
+
+# ---------------------------------------------------------------------------- outputs
+# ALGO/expected-sha256.txt: the SHA-256 of the standard output of ALGO at each benchmark size, one
+# line "SIZE_DESC<tab>sha256". A missing size is recorded the first time most programs agree on
+# an output; from then on every program of that size must print exactly it.
+OUTPUTS_HEADER='# SHA-256 of the standard output at each benchmark size (bench.sh verify, bench): recorded
+# the first time most programs of a size agree on an output; every program must then print it.'
+
+ref_hash() {
+    [[ -f $ALGO_DIR/expected-sha256.txt ]] || return 0
+    awk -F'\t' -v k="$SIZE_DESC" '$1 == k { print $2; exit }' "$ALGO_DIR/expected-sha256.txt"
+}
+
+# One trial run of each program of a table on the size set by use_size, in the directory $tmp.
+# Leaves out, in slow, what exceeds MAX_TIME, and in failed ("LABEL<tab>reason"), what exits with
+# an error or prints another output than the reference of the size; adds the others to hf
+# (Hyperfine arguments) and sets OUT_HASH to the reference. Without a reference, records the output
+# most programs agree on (at least two, no tie).
+trial_runs() { # table
+    local label cmd ms rc h ref n tie labels=() out="$tmp/trial.out"
+    local -A hash_of=() count=() cmd_of=()
+    OUT_HASH=
+    if [[ -n ${BENCH_EXPECTED:-} ]]; then
+        [[ -f $BENCH_EXPECTED ]] || { log "missing output oracle: $BENCH_EXPECTED"; return 2; }
+        ref=$(sha256sum <"$BENCH_EXPECTED" | cut -d' ' -f1)
+    else
+        ref=$(ref_hash)
+    fi
+    while IFS=$'\t' read -r label cmd; do
+        # shellcheck disable=SC2086
+        if ms=$(TRIAL_OUT=$out time_run $cmd); then
+            h=$(sha256sum <"$out" | cut -d' ' -f1)
+            hash_of[$label]=$h cmd_of[$label]=$cmd
+            count[$h]=$(( ${count[$h]:-0} + 1 ))
+            labels+=("$label")
+        else
+            rc=$?
+            if ((rc == 124)); then slow+=("$label"); else failed+=("$label"$'\t'"exit code $rc"); fi
+        fi
+    done < <(runs_of_table "$1")
+    rm -f "$out"
+    ((${#labels[@]})) || return 0
+    if [[ -z $ref ]]; then
+        n=0 tie=0
+        for h in "${!count[@]}"; do
+            if ((count[$h] > n)); then ref=$h n=${count[$h]} tie=0
+            elif ((count[$h] == n)); then tie=1; fi
+        done
+        if ((n >= 2 && ! tie)); then
+            [[ -f $ALGO_DIR/expected-sha256.txt ]] || printf '%s\n' "$OUTPUTS_HEADER" >"$ALGO_DIR/expected-sha256.txt"
+            printf '%s\t%s\n' "$SIZE_DESC" "$ref" >>"$ALGO_DIR/expected-sha256.txt"
+            log "${DIM}reference output recorded for $SIZE_DESC ($n programs agree): ${ALGO_DIR#"$ROOT"/}/expected-sha256.txt${RST}"
+        else
+            log "${YEL}no reference output for $SIZE_DESC: the programs do not agree (${#count[@]} outputs); add it to ${ALGO_DIR#"$ROOT"/}/expected-sha256.txt by hand${RST}"
+            for label in "${labels[@]}"; do hf+=(-n "$label" "${cmd_of[$label]}${RUN_ARGS:+ $RUN_ARGS}"); done
+            return 0
+        fi
+    fi
+    for label in "${labels[@]}"; do
+        if [[ ${hash_of[$label]} == "$ref" ]]; then
+            hf+=(-n "$label" "${cmd_of[$label]}${RUN_ARGS:+ $RUN_ARGS}")
+        else
+            failed+=("$label"$'\t'"output differs from the reference")
+        fi
+    done
+    OUT_HASH=$ref
+}
+
+# Runs every program of ALGO once on the size of each of its tables and compares its output with
+# the reference: ✓ same output, ✗ error or other output, - slower than MAX_TIME (not a failure).
+check_sizes() { # algo (set up)
+    local table size bad=0 entry
+    read_sizes
+    local -a tables=()
+    if [[ $SINGLE_LIST == all ]]; then tables+=("all $SIZE_MULTI")
+    else
+        [[ $SIZE_MULTI != - ]] && tables+=("multi $SIZE_MULTI")
+        [[ $SIZE_SINGLE != - ]] && tables+=("single $SIZE_SINGLE")
+    fi
+    [[ $SIZE_OPT != - ]] && tables+=("opt $SIZE_OPT")
+    for table in "${tables[@]}"; do
+        size=${table#* } table=${table%% *}
+        [[ -z $TABLE || $TABLE == "$table" || ( $TABLE == multi && $table == all ) ]] || continue
+        [[ -n $(runs_of_table "$table") ]] || continue
+        (
+            use_size "$size"
+            log "== check $ALGO, $table on the benchmark size ($SIZE_DESC$CPU_DESC)"
+            tmp=$(mktemp -d "$BIN/.verify.XXXXXX") || exit 1
+            trap 'rm -rf "$tmp"' EXIT
+            hf=() slow=() failed=()
+            trial_runs "$table" || exit $?
+            for ((i = 1; i < ${#hf[@]}; i += 3)); do   # hf: -n LABEL COMMAND, ...
+                if [[ -n $OUT_HASH ]]; then ok "${hf[i]}"; else log "  ? ${hf[i]} (no reference output)"; fi
+            done
+            for entry in "${slow[@]}"; do log "  ${YEL}-${RST} $(printf '%-18s' "$entry") ${YEL}slower than ${MAX_TIME}s${RST}"; done
+            for entry in "${failed[@]}"; do fail "${entry%%$'\t'*}" "${entry#*$'\t'} ($SIZE_DESC)"; done
+            ((${#failed[@]} == 0))
+        ) || bad=1
+    done
+    return $bad
+}
+
+cmd_verify() {
+    local a bad=0
+    for a in "$@"; do
+        setup_algo "$a"
+        check_sizes || bad=1
+    done
+    return $bad
 }
 
 # ---------------------------------------------------------------------------- bench
@@ -588,32 +706,16 @@ bench_table() ( # table size
     local tmp
     tmp=$(mktemp -d "$BIN/.results.XXXXXX") || return 1
     trap 'rm -rf "$tmp"' EXIT
-    if [[ -n ${BENCH_EXPECTED:-} && ! -f $BENCH_EXPECTED ]]; then
-        log "missing output oracle: $BENCH_EXPECTED"; return 2
-    fi
-    # One trial run each: leaves out what fails or exceeds MAX_TIME (hyperfine has no timeout).
-    while IFS=$'\t' read -r label cmd; do
-        # shellcheck disable=SC2086
-        if ms=$(time_run $cmd); then
-            if [[ -n ${BENCH_EXPECTED:-} ]]; then
-                # Outside Hyperfine: compare the complete output using the same input and arguments.
-                # shellcheck disable=SC2086
-                "${RUN_PREFIX[@]}" timeout 120 $cmd $RUN_ARGS <"$RUN_INPUT" >"$tmp/stdout" &&
-                    cmp -s "$tmp/stdout" "$BENCH_EXPECTED" || { log "$label: output validation failed ($SIZE_DESC)"; return 1; }
-            fi
-            hf+=(-n "$label" "$cmd${RUN_ARGS:+ $RUN_ARGS}")
-        else
-            slow+=("$label")
-        fi
-    done < <(runs_of_table "$table")
-    ((${#slow[@]})) && log "${YEL}left out (failed or slower than ${MAX_TIME}s): ${slow[*]}${RST}"
+    # One trial run each (hyperfine has no timeout): leaves out what fails or exceeds MAX_TIME, and
+    # what prints another output than the reference of this size (ALGO/expected-sha256.txt, or
+    # BENCH_EXPECTED when set); a wrong output counts as a failure.
+    local failed=() OUT_HASH= entry
+    trial_runs "$table" || return $?
+    for entry in "${failed[@]}"; do log "${RED}left out (failed): ${entry%%$'\t'*}: ${entry#*$'\t'}${RST}"; done
+    ((${#slow[@]})) && log "${YEL}left out (slower than ${MAX_TIME}s): ${slow[*]}${RST}"
     ((${#hf[@]})) || { log "no eligible program measured for $table"; return 2; }
-    # Record the checked bytes (not the oracle path, which may be private).
-    : >"$tmp/run.stdout-sha256" || return 1
-    if [[ -n ${BENCH_EXPECTED:-} ]]; then
-        sha256sum <"$tmp/stdout" | cut -d' ' -f1 >"$tmp/run.stdout-sha256" || return 1
-        rm -f "$tmp/stdout" || return 1
-    fi
+    # The SHA-256 of the output every measured program printed (empty: no reference yet).
+    printf '%s\n' "$OUT_HASH" >"$tmp/run.stdout-sha256" || return 1
     local res="$BIN/results-$table${BENCH_CPU:+-cpu$BENCH_CPU}"
     [[ $table == all ]] && res="$BIN/results${BENCH_CPU:+-cpu$BENCH_CPU}"
     # shellcheck disable=SC2086
@@ -624,6 +726,7 @@ bench_table() ( # table size
     ((rc == 0)) || return "$rc"
     printf '%s\n' "$SIZE_DESC" >"$tmp/run.size" || return 1
     printf '%s\n' "${slow[@]}" >"$tmp/run.slow" || return 1
+    printf '%s\n' "${failed[@]}" >"$tmp/run.failed" || return 1
     # The runtime environment of the run: variables set for the programs, and the CPUs they are pinned to.
     {
         local v
@@ -639,7 +742,7 @@ bench_table() ( # table size
         LC_ALL=C awk -F ': *' '/^model name[[:space:]]*:/ { print $2; exit }' /proc/cpuinfo >"$tmp/run.model" || return 1
     fi
     local ext
-    for ext in md env size slow model stdout-sha256 json; do mv "$tmp/run.$ext" "$res.$ext" || return 1; done
+    for ext in md env size slow failed model stdout-sha256 json; do mv "$tmp/run.$ext" "$res.$ext" || return 1; done
     log "${DIM}results: ${res#"$ROOT"/}.md${RST}"
 )
 
@@ -800,6 +903,7 @@ case ${1:-} in
     check) shift; (( $# == 1 )) || { log "usage: bench.sh check ALGO"; exit 2; }; cmd_check "$@" ;;
     check-size) shift; (( $# == 3 )) || { log "usage: bench.sh check-size ALGO SIZE EXPECTED"; exit 2; }; cmd_check "$@" ;;
     bench) shift; cmd_bench "$@" ;;
+    verify) shift; (($#)) || set -- $(list_algos); cmd_verify "$@" ;;
     calibrate) shift; (($#)) || set -- $(list_algos); cmd_calibrate "$@" ;;
     foreign) shift; (($#)) || set -- $(list_algos); cmd_foreign "$@" ;;
     *) sed -n '2,/^set -uo/p' "$0" | sed '$d' | sed 's/^# \{0,1\}//'; exit 2 ;;
