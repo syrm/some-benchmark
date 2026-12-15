@@ -2,8 +2,7 @@
  * multi/README.md): the single-thread algorithm, whose count of each length k is split into
  * BENCH_CPU contiguous runs of positions, one thread per run (created then joined for every k),
  * each counting into its own hash table; the main thread then adds the tables together.
- * C has no standard hash table: Table below is a plain open-addressing table (linear probing,
- * doubled when half full). */
+ * C has no standard hash table: khash (klib), the reference one of its ecosystem. */
 #include <ctype.h>
 #include <pthread.h>
 #include <stdint.h>
@@ -12,41 +11,23 @@
 #include <string.h>
 #include <unistd.h>
 
+#include "khash.h"   /* klib, MIT: the reference hash table of C (C has none of its own) */
+
 typedef struct { uint64_t key; uint32_t count; } Entry;
-typedef struct { Entry *slots; size_t mask, size; } Table;   /* count 0: empty slot */
-
-static void table_init(Table *t) {
-    t->mask = 15;
-    t->size = 0;
-    t->slots = calloc(t->mask + 1, sizeof(Entry));
-}
-
-static size_t slot_of(const Table *t, uint64_t key) {
-    size_t i = (size_t)((key * 0x9E3779B97F4A7C15ull) >> 32) & t->mask;
-    while (t->slots[i].count != 0 && t->slots[i].key != key) i = (i + 1) & t->mask;
-    return i;
-}
+KHASH_MAP_INIT_INT64(kmer, uint32_t)   /* default hash of khash for 64-bit keys */
+typedef khash_t(kmer) Table;
 
 static void table_add(Table *t, uint64_t key, uint32_t n) {
-    size_t i = slot_of(t, key);
-    if (t->slots[i].count == 0) {
-        if (2 * (t->size + 1) > t->mask + 1) {
-            Entry *old = t->slots;
-            size_t old_n = t->mask + 1;
-            t->mask = 2 * old_n - 1;
-            t->slots = calloc(t->mask + 1, sizeof(Entry));
-            for (size_t j = 0; j < old_n; j++)
-                if (old[j].count != 0) t->slots[slot_of(t, old[j].key)] = old[j];
-            free(old);
-            i = slot_of(t, key);
-        }
-        t->slots[i].key = key;
-        t->size++;
-    }
-    t->slots[i].count += n;
+    int absent;
+    khint_t i = kh_put(kmer, t, key, &absent);
+    if (absent) kh_value(t, i) = 0;
+    kh_value(t, i) += n;
 }
 
-static uint32_t table_get(const Table *t, uint64_t key) { return t->slots[slot_of(t, key)].count; }
+static uint32_t table_get(const Table *t, uint64_t key) {
+    khint_t i = kh_get(kmer, t, key);
+    return i == kh_end(t) ? 0 : kh_value(t, i);
+}
 
 static int code[256];
 
@@ -58,12 +39,12 @@ static void count(const unsigned char *seq, int k, size_t first, size_t last, Ta
     }
 }
 
-typedef struct { const unsigned char *seq; int k; size_t first, last; Table table; } Job;
+typedef struct { const unsigned char *seq; int k; size_t first, last; Table *table; } Job;
 
 static void *run(void *arg) {
     Job *job = arg;
-    table_init(&job->table);
-    count(job->seq, job->k, job->first, job->last, &job->table);
+    job->table = kh_init(kmer);
+    count(job->seq, job->k, job->first, job->last, job->table);
     return NULL;
 }
 
@@ -73,23 +54,25 @@ static int threads(void) {
     return t > 0 ? t : (int)sysconf(_SC_NPROCESSORS_ONLN);
 }
 
-static void table_of(const unsigned char *seq, size_t len, int k, Table *t) {
+static Table *table_of(const unsigned char *seq, size_t len, int k) {
     size_t positions = len >= (size_t)k ? len - k + 1 : 0;
     int nt = threads();
     pthread_t th[nt];
     Job *jobs = malloc(nt * sizeof(Job));
     for (int i = 0; i < nt; i++) {
-        jobs[i] = (Job){seq, k, positions * i / nt, positions * (i + 1) / nt, {0}};
+        jobs[i] = (Job){seq, k, positions * i / nt, positions * (i + 1) / nt, NULL};
         pthread_create(&th[i], NULL, run, &jobs[i]);
     }
     for (int i = 0; i < nt; i++) pthread_join(th[i], NULL);
-    *t = jobs[0].table;
+    Table *t = jobs[0].table;
+    uint64_t key;
+    uint32_t c;
     for (int i = 1; i < nt; i++) {
-        for (size_t j = 0; j <= jobs[i].table.mask; j++)
-            if (jobs[i].table.slots[j].count != 0) table_add(t, jobs[i].table.slots[j].key, jobs[i].table.slots[j].count);
-        free(jobs[i].table.slots);
+        kh_foreach(jobs[i].table, key, c, table_add(t, key, c));
+        kh_destroy(kmer, jobs[i].table);
     }
     free(jobs);
+    return t;
 }
 
 static int by_count(const void *a, const void *b) {
@@ -99,12 +82,12 @@ static int by_count(const void *a, const void *b) {
 }
 
 static void frequencies(const unsigned char *seq, size_t len, int k) {
-    Table t;
-    table_of(seq, len, k, &t);
-    Entry *e = malloc(t.size * sizeof(Entry));
+    Table *t = table_of(seq, len, k);
+    Entry *e = malloc(kh_size(t) * sizeof(Entry));
     size_t n = 0;
-    for (size_t i = 0; i <= t.mask; i++)
-        if (t.slots[i].count != 0) e[n++] = t.slots[i];
+    uint64_t key;
+    uint32_t c;
+    kh_foreach(t, key, c, (e[n].key = key, e[n++].count = c));
     qsort(e, n, sizeof(Entry), by_count);
     double total = (double)(len - k + 1);
     for (size_t i = 0; i < n; i++) {
@@ -115,17 +98,16 @@ static void frequencies(const unsigned char *seq, size_t len, int k) {
     }
     printf("\n");
     free(e);
-    free(t.slots);
+    kh_destroy(kmer, t);
 }
 
 static void occurrences(const unsigned char *seq, size_t len, const char *motif) {
     int k = (int)strlen(motif);
-    Table t;
-    table_of(seq, len, k, &t);
+    Table *t = table_of(seq, len, k);
     uint64_t key = 0;
     for (int j = 0; j < k; j++) key = key * 4 + (uint64_t)code[(unsigned char)motif[j]];
-    printf("%u\t%s\n", table_get(&t, key), motif);
-    free(t.slots);
+    printf("%u\t%s\n", table_get(t, key), motif);
+    kh_destroy(kmer, t);
 }
 
 int main(void) {

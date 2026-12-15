@@ -64,7 +64,6 @@ dans la boucle de calcul.
 | `java-single` | `java/` (MandelbrotSingle.java) |
 | `csharp-single` | `csharp/` (Program.cs) |
 | `nim-single` | `nim/` (main.nim) |
-| `python-single` | `python/` (main.py) |
 
 ## Pourquoi pas les astuces
 

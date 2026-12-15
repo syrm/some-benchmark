@@ -38,7 +38,7 @@ Entrée : la sortie de fasta, sur l'entrée standard. Le tableau single utilise 
 - **La bibliothèque d'expressions régulières standard du langage, avec ses options par défaut** :
   `regex` (bibliothèque du projet Rust, API `bytes`) en Rust, `tenor.util.regex` en Tenor,
   `regexp` en Go, `java.util.regex` en Java, `System.Text.RegularExpressions` en C# (sans
-  `RegexOptions.Compiled`), `std/re` en Nim, `re` en Python. C et Zig n'en ont pas dans leur
+  `RegexOptions.Compiled`) et `std/re` en Nim. C et Zig n'en ont pas dans leur
   bibliothèque standard : ils appellent `regex.h` (POSIX, syntaxe étendue) de la libc, où le motif
   de nettoyage s'écrit `>[^\n]*\n|\n` (le `.` POSIX accepte le retour à la ligne).
 - **Interdit** : PCRE et sa compilation JIT ailleurs que dans la bibliothèque standard, les
@@ -59,4 +59,3 @@ Entrée : la sortie de fasta, sur l'entrée standard. Le tableau single utilise 
 | `java-single` | `java/` (RegexReduxSingle.java) |
 | `csharp-single` | `csharp/` (Program.cs) |
 | `nim-single` | `nim/` (main.nim) |
-| `python-single` | `python/` (main.py) |

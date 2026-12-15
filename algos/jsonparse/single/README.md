@@ -45,8 +45,7 @@ Arguments : `n` en premier argument (1000 si absent). Le tableau single utilise 
 
 - **La bibliothèque JSON standard du langage, sous forme d'arbre générique** (pas de types
   dédiés ni de sérialisation dirigée par des structures) : `tenor.json` en Tenor, `std.json.Value`
-  en Zig, `encoding/json` vers `any` en Go, `System.Text.Json.Nodes` en C#, `std/json` en Nim, le
-  module `json` en Python. Les langages sans JSON standard utilisent la bibliothèque la plus
+  en Zig, `encoding/json` vers `any` en Go, `System.Text.Json.Nodes` en C# et `std/json` en Nim. Les langages sans JSON standard utilisent la bibliothèque la plus
   courante : yyjson 0.10.0 en C (sources dans `jsonparse/single/c/include`), `serde_json::Value`
   (avec `preserve_order`) en Rust, les arbres Jackson (`JsonNode`) en Java.
 - **Un seul thread.** Pas de pool de threads, pas de `BENCH_CPU`.
@@ -68,4 +67,3 @@ Arguments : `n` en premier argument (1000 si absent). Le tableau single utilise 
 | `java-single` | `java/` (JsonParseSingle.java) |
 | `csharp-single` | `csharp/` (Program.cs) |
 | `nim-single` | `nim/` (main.nim) |
-| `python-single` | `python/` (main.py) |

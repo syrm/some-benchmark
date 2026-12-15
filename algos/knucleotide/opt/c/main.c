@@ -7,8 +7,7 @@
  * threads stay busy until the last block. Sequence THREE read from standard input; for each
  * length k, every k-mer coded
  * on 2 bits per nucleotide in a 64-bit key (a loop of k at every position) and counted in a hash
- * table. C has no standard hash table: Table below is a plain open-addressing table (linear
- * probing, doubled when half full). */
+ * table. C has no standard hash table: khash (klib), the reference one of its ecosystem. */
 #include <ctype.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -16,41 +15,23 @@
 #include <unistd.h>
 #include <string.h>
 
+#include "khash.h"   /* klib, MIT: the reference hash table of C (C has none of its own) */
+
 typedef struct { uint64_t key; uint32_t count; } Entry;
-typedef struct { Entry *slots; size_t mask, size; } Table;   /* count 0: empty slot */
-
-static void table_init(Table *t) {
-    t->mask = 15;
-    t->size = 0;
-    t->slots = calloc(t->mask + 1, sizeof(Entry));
-}
-
-static size_t slot_of(const Table *t, uint64_t key) {
-    size_t i = (size_t)((key * 0x9E3779B97F4A7C15ull) >> 32) & t->mask;
-    while (t->slots[i].count != 0 && t->slots[i].key != key) i = (i + 1) & t->mask;
-    return i;
-}
+KHASH_MAP_INIT_INT64(kmer, uint32_t)   /* default hash of khash for 64-bit keys */
+typedef khash_t(kmer) Table;
 
 static void table_add(Table *t, uint64_t key, uint32_t n) {
-    size_t i = slot_of(t, key);
-    if (t->slots[i].count == 0) {
-        if (2 * (t->size + 1) > t->mask + 1) {
-            Entry *old = t->slots;
-            size_t old_n = t->mask + 1;
-            t->mask = 2 * old_n - 1;
-            t->slots = calloc(t->mask + 1, sizeof(Entry));
-            for (size_t j = 0; j < old_n; j++)
-                if (old[j].count != 0) t->slots[slot_of(t, old[j].key)] = old[j];
-            free(old);
-            i = slot_of(t, key);
-        }
-        t->slots[i].key = key;
-        t->size++;
-    }
-    t->slots[i].count += n;
+    int absent;
+    khint_t i = kh_put(kmer, t, key, &absent);
+    if (absent) kh_value(t, i) = 0;
+    kh_value(t, i) += n;
 }
 
-static uint32_t table_get(const Table *t, uint64_t key) { return t->slots[slot_of(t, key)].count; }
+static uint32_t table_get(const Table *t, uint64_t key) {
+    khint_t i = kh_get(kmer, t, key);
+    return i == kh_end(t) ? 0 : kh_value(t, i);
+}
 
 static int code[256];
 
@@ -64,9 +45,10 @@ static void count(const unsigned char *seq, int k, size_t first, size_t last, Ta
 
 /* Adds the counts of table b into table a, then frees b. */
 static void merge(Table *a, Table *b) {
-    for (size_t i = 0; i <= b->mask; i++)
-        if (b->slots[i].count != 0) table_add(a, b->slots[i].key, b->slots[i].count);
-    free(b->slots);
+    uint64_t key;
+    uint32_t c;
+    kh_foreach(b, key, c, table_add(a, key, c));
+    kh_destroy(kmer, b);
 }
 
 static int by_count(const void *a, const void *b) {
@@ -75,11 +57,12 @@ static int by_count(const void *a, const void *b) {
     return x->key < y->key ? -1 : x->key > y->key;
 }
 
-static void frequencies(FILE *out, Table t, size_t len, int k) {
-    Entry *e = malloc(t.size * sizeof(Entry));
+static void frequencies(FILE *out, Table *t, size_t len, int k) {
+    Entry *e = malloc(kh_size(t) * sizeof(Entry));
     size_t n = 0;
-    for (size_t i = 0; i <= t.mask; i++)
-        if (t.slots[i].count != 0) e[n++] = t.slots[i];
+    uint64_t key;
+    uint32_t c;
+    kh_foreach(t, key, c, (e[n].key = key, e[n++].count = c));
     qsort(e, n, sizeof(Entry), by_count);
     double total = (double)(len - k + 1);
     for (size_t i = 0; i < n; i++) {
@@ -90,15 +73,15 @@ static void frequencies(FILE *out, Table t, size_t len, int k) {
     }
     fprintf(out, "\n");
     free(e);
-    free(t.slots);
+    kh_destroy(kmer, t);
 }
 
-static void occurrences(FILE *out, Table t, const char *motif) {
+static void occurrences(FILE *out, Table *t, const char *motif) {
     int k = (int)strlen(motif);
     uint64_t key = 0;
     for (int j = 0; j < k; j++) key = key * 4 + (uint64_t)code[(unsigned char)motif[j]];
-    fprintf(out, "%u\t%s\n", table_get(&t, key), motif);
-    free(t.slots);
+    fprintf(out, "%u\t%s\n", table_get(t, key), motif);
+    kh_destroy(kmer, t);
 }
 
 static int threads(void) {
@@ -134,24 +117,24 @@ int main(void) {
     size_t size_of[7];
     /* Job j: frequencies(1), frequencies(2), then the five motifs, of length k_of[j]. */
     int k_of[7] = {1, 2, 3, 4, 6, 12, 18}, nt = threads();
-    Table *tables = malloc(7 * (size_t)nt * sizeof(Table));   /* tables[j * nt + b]: block b of job j */
+    Table **tables = malloc(7 * (size_t)nt * sizeof(Table *));   /* tables[j * nt + b]: block b of job j */
     /* Counting: block b of job j covers the positions n*b/nt .. n*(b+1)/nt, longest k first. */
     #pragma omp parallel for num_threads(nt) schedule(dynamic, 1)
     for (int i = 0; i < 7 * nt; i++) {
         int j = 6 - i / nt, b = i % nt, k = k_of[j];
         size_t n = len >= (size_t)k ? len - k + 1 : 0;
-        table_init(&tables[j * nt + b]);
-        count(seq, k, n * b / nt, n * (b + 1) / nt, &tables[j * nt + b]);
+        tables[j * nt + b] = kh_init(kmer);
+        count(seq, k, n * b / nt, n * (b + 1) / nt, tables[j * nt + b]);
     }
     /* Adding up: the block tables of each job into one complete table, largest first. */
     #pragma omp parallel for num_threads(nt) schedule(dynamic, 1)
     for (int i = 0; i < 7; i++) {
         int j = 6 - i;
-        Table *t = &tables[j * nt];
-        for (int b = 1; b < nt; b++) merge(t, &tables[j * nt + b]);
+        Table *t = tables[j * nt];
+        for (int b = 1; b < nt; b++) merge(t, tables[j * nt + b]);
         FILE *out = open_memstream(&text[j], &size_of[j]);
-        if (j < 2) frequencies(out, *t, len, j + 1);
-        else occurrences(out, *t, motifs[j - 2]);
+        if (j < 2) frequencies(out, t, len, j + 1);
+        else occurrences(out, t, motifs[j - 2]);
         fclose(out);
     }
     for (int j = 0; j < 7; j++) {

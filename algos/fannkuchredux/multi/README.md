@@ -49,12 +49,10 @@ par élément, pas de vecteur, de table de mélange, d'entier compacté ni de d�
 - **Les threads de la bibliothèque standard du langage**, créés une fois puis attendus :
   `pthread_create`/`pthread_join` en C, `std::thread::scope` en Rust, `std.Thread.spawn`/`join`
   en Zig, `Thread` en Tenor, Java et C#, des goroutines et un `sync.WaitGroup` en Go,
-  `std/typedthreads` en Nim, `threading.Thread` en Python.
+  `std/typedthreads` en Nim.
 - **Interdit** : les pools de threads et les bibliothèques de parallélisme (rayon, OpenMP,
-  `Parallel.For`, `ExecutorService`, `multiprocessing`…), le découpage dynamique (compteur
+  `Parallel.For`, `ExecutorService`…), le découpage dynamique (compteur
   atomique de blocs) et tout autre découpage que les T blocs contigus d'indices ci-dessus.
-- **Python** : la version CPython par défaut a un verrou global (GIL) ; ses threads n'exécutent
-  pas de code Python en même temps.
 - La sortie doit être identique à `expected.txt` et à celle de `c-single`, pour toute valeur de
   BENCH_CPU (`make check ALGO=fannkuchredux`).
 
@@ -70,4 +68,3 @@ par élément, pas de vecteur, de table de mélange, d'entier compacté ni de d�
 | `java` | `java/` (FannkuchRedux.java) |
 | `csharp` | `csharp/` (Program.cs) |
 | `nim` | `nim/` (main.nim) |
-| `python` | `python/` (main.py) |

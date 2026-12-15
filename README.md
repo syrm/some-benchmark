@@ -1,10 +1,18 @@
 # Benchmarks des exemples
 
 Les algorithmes sont rangés dans `algos/`. Chaque dossier d'algorithme (`algos/fasta/`,
-`algos/nbody/`, …) contient un programme par langage (Tenor, C, Rust, Zig, Nim, Go, Java, C#,
-Python) et par tableau. Tous les programmes d'un tableau suivent le même algorithme naïf, décrit
+`algos/nbody/`, …) contient un programme par langage (Tenor, C, Rust, Zig, Nim, Go, Java et
+C#) et par tableau. Tous les programmes d'un tableau suivent le même algorithme naïf, décrit
 dans le `README.md` du tableau : le benchmark compare les langages et leurs compilateurs, pas des
 astuces d'implémentation.
+
+**Bibliothèques.** Chaque programme utilise la bibliothèque standard de son langage. Ce qu'elle
+ne fournit pas (grands entiers, JSON, expressions régulières, zstd, tâches légères…) vient de la
+bibliothèque de référence de son écosystème, la plus utilisée pour cet usage (GMP, serde_json,
+tokio…), marquée † dans le rapport (note déduite des fichiers de compilation, voir Rapport). S'il n'en existe pas de reconnue, le
+programme utilise ce que la bibliothèque standard fournit (des threads système à la place de
+tâches légères, par exemple) et la note le dit. Une bibliothèque écrite dans le programme (table
+de hachage, ordonnanceur, allocateur) n'est jamais une alternative.
 
 ```
 algos/mandelbrot/
@@ -19,11 +27,10 @@ algos/mandelbrot/
 │   ├── c/main.c             → label c
 │   ├── rust/                → rust
 │   └── tenor/ …             → tenor
-├── tests/                   tests des sorties de certains programmes
 └── bin/                     généré par make build (binaires, résultats)
 ```
 
-Le `Makefile` et `bench.sh` les compilent toutes avec les options les plus rapides, vérifient
+Le `Makefile` et le programme Go de `bench/` les compilent toutes avec les mêmes options d'optimisation (voir « Options de compilation »), vérifient
 leur sortie et les mesurent avec hyperfine. `make report` rassemble les résultats dans une page HTML autonome.
 
 ## Démarrage rapide
@@ -48,19 +55,44 @@ Il n'est pas nécessaire d'avoir tous les langages : un compilateur absent fait 
 ses implémentations (`skip`), et un programme qui ne compile pas est signalé sans arrêter le
 reste.
 
-| Outil | Rôle | Versions utilisées |
-|---|---|---|
-| `tenorc` | Tenor (`TENORC=/chemin/tenorc` pour en choisir un autre) | SDK dans `/opt/tenor-sdk` |
-| `hyperfine` | mesures (`make bench`) | 2.0 |
-| `taskset` (util-linux), `lscpu` | épinglage des threads (`BENCH_CPU`) | |
-| `clang` avec OpenMP | C | 23 |
-| `cargo` / `rustc` | Rust | 1.97 |
-| `zig` | Zig | 0.17 |
-| `nim` | Nim | 2.4 |
-| `go` | Go | 1.27 |
-| `javac` / `java`, `mvn` | Java (Maven pour les dépendances) | 27, Maven 3.10 |
-| `dotnet` | C# | non testé ici |
-| `python3` | Python | 3.14 |
+Chaque langage est à sa dernière version publiée. Son binaire officiel est téléchargé depuis le
+site du projet, sans recompilation. Les versions, URL et empreintes sont épinglées dans
+`toolchains.json`, et `shell.nix` construit l'environnement à partir de ce fichier
+(`nix-shell shell.nix`, ou `nix-shell shell.nix --run "make ..."`) :
+
+| Outil | Rôle | Version | Source officielle |
+|---|---|---|---|
+| `tenorc` | Tenor (`TENORC=/chemin/tenorc` pour en choisir un autre) | distribution 2026.12.23 | SDK local dans `/opt/tenor-sdk` (pas de téléchargement public) |
+| `clang` avec OpenMP, `llvm-link` | C, et LLVM de Tenor (`--backend=llvm`) | 23.1.7 | binaire de la release GitHub `llvm/llvm-project` |
+| `cargo` / `rustc` | Rust | 1.100.1 | static.rust-lang.org |
+| `zig` | Zig | 0.17.1 | ziglang.org |
+| `nim` | Nim | 2.4.4 | nim-lang.org |
+| `go` | Go, et les outils `bench/` et `report/` (toutes les cibles du `Makefile`) | 1.27.5 | go.dev |
+| `javac` / `java` | Java | OpenJDK 27.0.1.1 | jdk.java.net |
+| `mvn` | dépendances Java | Maven 3.10.3 | archive.apache.org |
+| `dotnet` | C# | .NET 11 (SDK 11.0.101) | builds.dotnet.microsoft.com |
+| `hyperfine` | mesures (`make bench`) | 2.0.0 | release GitHub `sharkdp/hyperfine` |
+| `libuv` | C et Zig de threadring et virtualthreads | 1.53.0 | nixpkgs |
+| `taskset` (util-linux), `lscpu` | épinglage des threads (`BENCH_CPU`) | | système |
+
+Versions relevées le 14 décembre 2026. Pour la version exacte d'une mesure, `make versions`
+affiche celles de l'environnement. Le rapport montre celles de ses résultats (page Méthode,
+« Versions utilisées »), que `make bench` relève à chaque mesure dans `results-*.toolchains`.
+
+### Mettre à jour les toolchains
+
+```sh
+make toolchains           # dernière version de chaque toolchain à sa source officielle
+make toolchains-update    # télécharge les nouvelles, vérifie leur somme officielle, les épingle
+                          # dans toolchains.json et prépare l'environnement nix-shell
+make toolchains-update ALL=1   # la même chose pour toutes, même à jour
+```
+
+C'est le programme Go `toolchains/` (comme `bench/` et `report/`). Hors de `nix-shell`, il faut
+Go : `nix-shell shell.nix --run 'make toolchains'`. `update` refuse une archive dont la
+somme de contrôle diffère de celle que publie le projet. Le SDK Tenor se met à jour à la main.
+Après une mise à jour, il faut relancer le bench complet (`make bench-all`) : les temps changent
+avec les compilateurs.
 
 Bibliothèques C utilisées par certains programmes : `libomp`, `pcre2` (regexredux), `gmp`
 (pidigits), `apr` (binarytrees, via `pkg-config`), `zstd`. Rust, Go et Java téléchargent leurs
@@ -82,19 +114,61 @@ Dans la suite, `ALGO` désigne `algos/<algorithme>`. Chaque programme compilé v
 compilateur, à lire en cas d'échec). Le label est le nom du langage : `tenor`, `c`, `rust`…
 dans `multi/`, `tenor-single`, `c-single`… dans `single/`.
 
-Options de compilation appliquées :
+### Options de compilation
 
-- **Tenor** : `--backend=llvm --opt-level=3 --target-cpu=native --codegen-units=1` (un label par
-  dossier `src*`).
-- **C** : les fichiers `.build` du Benchmarks Game adaptés à Linux, avec `-march=native` et
-  `-ffp-contract=off` (sinon les FMA changent la sortie de mandelbrot) ; sans `.build` :
-  `clang -O3 -march=native -fopenmp -pthread`.
-- **Rust** : `--release`, LTO complète, `codegen-units=1`, `-C target-cpu=native`.
-- **Zig** : `-O ReleaseFast -mcpu=native`.
-- **Nim** : `-d:danger --opt:speed --threads:on`, `-march=native`, LTO.
-- **Go** : `GOAMD64=v3`.
-- **Java** : `javac`, lancé avec les options de `JAVA_OPTS`.
-- **Python** : lancé avec `python3 -I` et la méthode `fork` de `multiprocessing`.
+Tous les langages compilent au **même niveau d'optimisation**. On mesure les langages, pas le
+réglage de leurs compilateurs. Chacun garde seulement son mode release standard, avec les mêmes
+règles pour tous :
+
+- **Niveau** : l'optimisation ordinaire d'une version de production. C'est `-O3` pour Tenor, C,
+  Rust et Zig (par LLVM) et pour Nim (par GCC, son compilateur C par défaut). Go n'a pas de
+  niveaux : son compilateur optimise toujours, mais moins qu'un `-O3` (pas de vectorisation
+  automatique, inlining plus prudent). Java et C# optimisent à l'exécution (JIT).
+- **Processeur** : la base x86-64 commune (x86-64-v1, sans AVX ni BMI). Pas de `native` : un
+  langage dont le compilateur vise par défaut ce processeur (Zig) ou AVX2 (Tenor) est ramené à la
+  base.
+- **Rien d'autre** : pas de LTO, de `codegen-units`, de PGO explicite, de fast-math, de réglage du
+  ramasse-miettes, ni d'option qui retire les vérifications que le langage garde en release
+  (`-d:danger` en Nim, `ReleaseFast` en Zig). Les sections `[profile]` des `Cargo.toml` sont
+  refusées à la compilation.
+  Le « hardening » que les wrappers de Nix ajoutent à clang et GCC (stack protector,
+  `_FORTIFY_SOURCE`…) est coupé dans `shell.nix` (`NIX_HARDENING_ENABLE=`) : il ne touchait que C,
+  Nim et Tenor.
+- **Seules restent** les options fonctionnelles : bibliothèques (`-lgmp`, `-luv`…), en-têtes,
+  OpenMP et threads, et `InvariantGlobalization` en C# (sortie indépendante de la locale, comme
+  `printf` en C).
+
+| Langage | Options | Ce qu'elles donnent |
+|---|---|---|
+| Tenor | `--backend=llvm --opt-level=3 --target-cpu=x86-64` | tenorc est en `-O0` et vise x86-64-v3 par défaut : ramené au niveau commun |
+| C | `clang -O3` (+ `-fopenmp -pthread`, bibliothèques) | les fichiers `build` ne donnent que les bibliothèques et en-têtes ; toute option d'optimisation y est remplacée par `-O3` |
+| Rust | `cargo build --release` | profil release de Cargo : `opt-level=3`, cible x86-64 |
+| Zig | `-O ReleaseSafe -mcpu=baseline` | `-O3` comme `ReleaseFast`, mais avec les vérifications (bornes, débordements), comme Rust, Nim, Go, Java et C# |
+| Nim | `-d:release --threads:on` | GCC en `-O3`, vérifications gardées |
+| Go | `go build` | pas de niveaux : optimisations toujours actives, sans vectorisation automatique ; `GOAMD64=v1` par défaut |
+| Java | `javac`, `java` sans option | JIT C2 par défaut |
+| C# | `dotnet build -c Release` | JIT par niveaux, avec le PGO dynamique activé par défaut |
+
+Exception inévitable : les JIT de Java et de C# compilent à l'exécution pour le processeur de la
+machine, avec ses instructions (AVX2…). C'est leur fonctionnement par défaut, pas une option.
+Les langages compilés à l'avance (AOT) restent sur la base x86-64. C n'a pas de vérification des
+bornes à retirer, et Rust ne contrôle pas les débordements en release : ce sont les choix par
+défaut de ces langages.
+
+Les cibles du `Makefile` appellent le programme Go de `bench/`, compilé une fois dans
+`bench/bin/bench` (`bench/bin/bench` sans argument affiche son aide) :
+
+| Paquet | Rôle |
+|---|---|
+| `bench/main.go`, `config.go` | commande (`build`, `check`, `check-quick`, `check-size`, `bench`, `verify`, `versions`, `calibrate`, `foreign`, `list`) et variables d'environnement |
+| `bench/check.go`, `measure.go`, `calibrate.go`, `foreign.go` | vérification des sorties, mesure avec hyperfine, calibrage des tailles, profils `perf` |
+| `bench/internal/build` | compilation de chaque langage |
+| `bench/internal/suite` | algorithmes, programmes, labels, `bench-sizes.txt` |
+| `bench/internal/proc` | lancement des programmes (limite de temps, épinglage des CPU) |
+| `bench/internal/foreign` | part du temps CPU dans les bibliothèques d'autres langages |
+
+`make test-bench` lance `go vet` et `go test` de `bench/` : vérification des sorties, mesure (avec
+un faux hyperfine), calibrage et compilation, sur un dépôt temporaire.
 
 ## Vérifier les sorties
 
@@ -115,7 +189,7 @@ deux, sans égalité) est enregistrée ; si les programmes ne s'accordent pas, i
 main. `make bench` fait le même contrôle pendant l'essai qui précède Hyperfine, sans exécution en
 plus : un programme en échec ou trop lent n’est pas mesuré : il est affiché « Échec » ou « > 10 s » dans le rapport, compte pour `MAX_TIME` dans le score et met son langage dernier de la ligne, et le SHA-256 vérifié est
 enregistré avec les résultats (« sortie vérifiée » dans le rapport). `BENCH_EXPECTED` remplace la
-référence par un fichier de sortie complet, et `./bench.sh check-size ALGO SIZE EXPECTED` compare à
+référence par un fichier de sortie complet, et `make check-size ALGO=x SIZE=y EXPECTED=fichier` compare à
 un oracle indépendant.
 
 ## Mesurer
@@ -129,6 +203,22 @@ make bench ALGO=fasta ARGS=10000000          # autre taille
 make bench ALGO=fasta HYPERFINE_OPTS='--runs 20'
 ```
 
+**Seul ce qui a changé est refait.** Un programme n'est recompilé que si ses fichiers, la
+version de sa toolchain ou les règles de compilation de `bench/` ont changé (empreinte dans
+`ALGO/bin/LABEL.fp`). Un tableau n'est remesuré que si l'un de ses programmes, sa taille, sa
+sortie de référence ou les réglages de la mesure (`BENCH_CPU`, `MAX_TIME`, options d'hyperfine,
+`SMOKE`…) ont changé (empreinte dans `results-*.fp`) : toute la ligne est alors remesurée, pour que
+ses programmes restent comparables entre eux. `make foreign` ne reprofile de même que les
+programmes changés (`foreign-fp.json`). `FORCE=1` refait tout. Dans `make bench-all`, la
+vérification des sorties se limite à `args.txt` (`bench check-quick`) : la mesure vérifie déjà
+chaque sortie aux tailles du bench, pendant l'essai.
+
+Pour le bench le plus rapide possible, `make bench-all SMOKE=1` : hyperfine lance chaque programme
+une seule fois, sans échauffement. Tout le reste est identique (vérification des sorties,
+`foreign`, mêmes fichiers de résultats, `report.html`). Les temps donnent une tendance des
+rapidités et permettent de vérifier le rapport, mais une seule exécution est plus bruitée que les
+5 d'un bench normal.
+
 Chaque algorithme est mesuré en **deux tableaux** :
 
 - **multi** : les programmes de `multi/`, multi-thread, qui suivent tous le même algorithme
@@ -141,9 +231,11 @@ Les tailles sont dans `bench-sizes.txt` (`algo | taille multi | taille single | 
 un seul tableau pour tous les programmes (algorithmes mono-thread par nature ou de
 concurrence) ; sinon elle est vide.
 
-Avant les mesures, chaque programme est lancé une fois : ceux qui échouent ou dépassent
-`MAX_TIME` (10 s par défaut) sont écartés du tableau et listés comme « left out ». Ensuite,
-hyperfine fait une exécution d'échauffement puis les mesures (5 par défaut, `HYPERFINE_OPTS` pour changer), sortie vers `/dev/null`. Une sélection vide ou sans essai admissible renvoie le code 2. Un contrôle de sortie ou un export Hyperfine en échec ne remplace pas les fichiers archivés du tableau.
+Avant les mesures, chaque programme est lancé une fois (l'essai) : ceux qui échouent, dont la
+sortie diffère de la référence ou qui dépassent `MAX_TIME` (10 s par défaut) sont écartés du
+tableau et listés comme « left out ». Ensuite, hyperfine fait les mesures (5 par défaut,
+`HYPERFINE_OPTS` pour changer), sortie vers `/dev/null`, après une exécution d'échauffement.
+Une sélection vide ou sans essai admissible renvoie le code 2. Un contrôle de sortie ou un export Hyperfine en échec ne remplace pas les fichiers archivés du tableau.
 Ce protocole mesure de **nouveaux processus de bout en bout**, démarrage et sortie inclus,
 avec un essai préalable qui peut déjà réchauffer les caches système. Un échauffement de
 Hyperfine ne conserve ni le JIT ni les données en mémoire d'un processus qui vient de
@@ -194,7 +286,7 @@ make bench ALGO=fasta BENCH_PIN=0    # 8 threads, sans épinglage
 
 ### Piles des threads virtuels Tenor : `TENOR_VT_STACK_RESERVE`
 
-`bench.sh` lance les programmes avec `TENOR_VT_STACK_RESERVE=512K` (le minimum accepté par le
+`make bench` lance les programmes avec `TENOR_VT_STACK_RESERVE=512K` (le minimum accepté par le
 runtime, au lieu de 1M par défaut). C'est une réserve de pile, pas une mesure de la mémoire
 résidente. Son effet sur le RSS et le temps dépend de la plateforme et de la charge ; comparer
 les deux réglages séparément avant d'en tirer une conclusion. C'est un réglage du runtime,
@@ -237,30 +329,47 @@ sa durée. Un programme écarté (plus de `MAX_TIME`, enregistré avec les résu
 de passer du tableau multi au tableau single, et du temps réel au temps CPU ou à la mémoire ;
 cliquer une ligne affiche tous ses programmes. Le fichier est autonome (CSS, script et données
 intégrés, aucune ressource externe) : il peut être envoyé ou ouvert hors ligne. Il est produit
-par `report.py` à partir de `report.template.html`.
+par le programme Go de `report/` (`go -C report run . BENCH_CPU`), qui intègre le modèle
+`report/template.html`, à partir des fichiers que `bench/` écrit dans `ALGO/bin/`.
 
-Le numéro de version affiché est la constante `VERSION` en haut de `report.py`.
+| Paquet | Rôle |
+|---|---|
+| `report/main.go` | commande : `report [CPU [OUT]]`, `report libs` ; ses tests ouvrent la page dans Chrome |
+| `report/internal/page` | résultats, sources, historique des tags, résumé des commandes, page |
+| `report/internal/libs` | notes des bibliothèques hors bibliothèque standard |
 
-**Notes.** `report-notes.txt` contient des remarques sur certains programmes, une par ligne
-(`algo label: texte`, par exemple `zstd java: …`). La cellule du programme porte alors un « † »
-avec la note en infobulle, ainsi que son nom dans le détail de la ligne.
+`make test-report` lance `go vet` et `go test`. Les tests de la page (classement d'une ligne par
+`rank()`, navigation dans `report.html`) l'ouvrent dans Chrome ou Chromium sans fenêtre, piloté
+par chromedp : le navigateur installé est trouvé seul (`REPORT_BROWSER=/chemin/vers/chromium` pour
+en choisir un), et ces tests sont sautés s'il n'y en a pas. Le numéro de version affiché est la constante `Version` de
+`report/internal/page/page.go`.
+
+**Notes.** Un programme qui utilise une bibliothèque hors de la bibliothèque standard de son
+langage porte un « † », avec la note en infobulle et son nom dans le détail de la ligne. La note
+est déduite des fichiers qui le compilent (`report/internal/libs`) : le fichier `build` de C, `libs` de
+Zig, `Cargo.toml` de Rust, `maven` de Java, les `#cgo` de Go, `DllImport` de C#, `passL` et
+`importc` de Nim, un en-tête copié à côté du programme, la regex de la libc. Une bibliothèque
+inconnue fait échouer `make report` : on l'ajoute à la table `Libs` de `report/internal/libs/libs.go`, avec ce
+qui manque à la bibliothèque standard. `make test-report` le vérifie sur tous les programmes.
+`make libs` (`go -C report run . libs`) liste les programmes qui en utilisent, par algorithme,
+tableau et programme, avec leurs bibliothèques ; une bibliothèque entre parenthèses accompagne une
+autre et n'a pas de note à elle (`num-traits` avec `num-bigint`).
 
 **Programmes hors classement.** `report-exclude.txt`, au même format (`algo label: raison`), retire
 un programme du classement de sa ligne : il ne peut plus être la cellule de son langage, mais reste
-dans le détail de la ligne, marqué « hors classement » avec la raison en infobulle. C'est le cas du
-`tenor` de knucleotide (table de hachage écrite dans le programme), comparé par `tenor-map`.
-Y sont aussi les programmes dont le SIMD est écrit pour une seule famille de processeurs
+dans le détail de la ligne, marqué « hors classement » avec la raison en infobulle. Y sont les
+programmes dont le SIMD est écrit pour une seule famille de processeurs
 (intrinsèques ou assembleur x86, sans repli pour les autres) : ils ne tournent pas sur macOS,
 Windows et Linux sur au moins trois processeurs courants (x86-64, ARM64, RISC-V…). Les vecteurs du
 langage (`@Vector` de Zig, `vector<>` de Tenor, `std::simd`) et la vectorisation par le compilateur
 sont portables et restent classés.
 
-**Part des bibliothèques d'autres langages.** `make foreign` (`bench.sh foreign`, script
-`foreign.py`) profile chaque programme avec `perf`, aux tailles, threads et épinglage du bench, et
+**Part des bibliothèques d'autres langages.** `make foreign` (`bench foreign`, paquet
+`bench/internal/foreign`) profile chaque programme avec `perf`, aux tailles, threads et épinglage du bench, et
 écrit dans `ALGO/bin/foreign.json` la part de son temps CPU (tous threads et processus fils) passée
 dans des bibliothèques écrites dans un autre langage : bibliothèques dynamiques (libc, libgmp,
 libzstd…) ou liées en statique (reconnues à leurs symboles, ou à leurs messages dans un binaire
-sans symboles). Le runtime du langage (JVM et code JIT, CLR, interpréteur CPython, runtime Go)
+sans symboles). Le runtime du langage (JVM et code JIT, CLR, runtime Go)
 compte comme le langage ; le noyau et les lanceurs du harnais ne comptent ni pour l'un ni pour
 l'autre ; les bibliothèques C ne sont pas étrangères à un programme C, et l'allocateur de la libc
 (`malloc`, `free`… et leurs fonctions internes) ne l'est à aucun programme : c'est la gestion
@@ -270,7 +379,7 @@ classement tout programme au-delà de 50 %. `perf` est nécessaire (`perf_event_
 
 **Options et code source.** Survoler le nom d'un langage affiche ses options de compilation
 (celles de la plupart de ses programmes, puis celles de certains seulement) et l'environnement
-d'exécution donné par `bench.sh` (`BENCH_CPU`, `OMP_NUM_THREADS`, `GOMAXPROCS`,
+d'exécution donné par `make bench` (`BENCH_CPU`, `OMP_NUM_THREADS`, `GOMAXPROCS`,
 `TENOR_VT_STACK_RESERVE`, épinglage…). Elles viennent des fichiers `bin/LABEL.cmd` (commande de
 compilation, écrite par `make build`) et `bin/results*.env` (écrit par `make bench`). Dans le
 détail d'une ligne, chaque programme a un bouton « Code » vers sa source
@@ -292,7 +401,8 @@ Les tags `x.y.z` (par exemple `v1.1.1`) marquent des changements du rapport lui-
 algorithmes : ils ne sont pas proposés dans le sélecteur.
 
 Pour un tag dont le rapport ne contient pas encore les options de compilation (`v1.0`), `make
-report` les reconstitue à partir du code du tag : il rejoue son `bench.sh` sur une copie de ses
+report` les reconstitue à partir du code du tag : il rejoue son `bench.sh` (le script qui précédait
+`bench/`) sur une copie de ses
 fichiers, en notant chaque commande de compilation au lieu de l'exécuter, avec les variables de
 son `Makefile`.
 
@@ -311,8 +421,8 @@ mot du nom donne le langage, le reste la variante :
 
 Le dossier contient le programme : les fichiers `.tenor` pour Tenor, un crate Cargo pour Rust,
 un seul fichier source pour les autres langages (`main.c`, `main.zig`, `main.nim`, `main.go`,
-`Program.cs`, `NomDeClasse.java`, `main.py`). Il peut contenir en plus : `build` (commande C,
-sinon `clang -O3`), `libs` (Zig), `nimflags`, `require` (Go), `packages` (C#), `maven` (Java).
+`Program.cs`, `NomDeClasse.java`). Il peut contenir en plus : `build` (commande C, sans option
+d'optimisation : `-O3` est ajouté), `libs` (Zig), `nimflags`, `require` (Go), `packages` (C#), `maven` (Java).
 
 Un programme multi-thread doit lire `BENCH_CPU` pour son nombre de threads. Les algorithmes
 marqués `all` dans `bench-sizes.txt` n'ont qu'un tableau, qui contient tout `multi/`. Pensez ensuite à `make check ALGO=x`.

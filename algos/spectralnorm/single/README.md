@@ -44,7 +44,7 @@ Arguments : `n` en premier argument (5500 si absent). Le tableau single utilise 
   plusieurs lignes à la fois.
 - **Calcul flottant IEEE strict.** Pas de fast-math, pas de réassociation, pas de
   `@setFloatMode(.optimized)`. Le compilateur ne peut donc pas vectoriser la somme. Il garde ses
-  options habituelles du `README.md` (`-O3`, `-march=native`, LTO…).
+  options communes du `README.md` (`-O3` sur la base x86-64, sans LTO).
 - La sortie doit être identique octet par octet à celle de `c-single` (`make check ALGO=spectralnorm`).
 
 Comment vérifier : dans le binaire, la boucle interne ne contient que des divisions scalaires
@@ -62,7 +62,6 @@ Comment vérifier : dans le binaire, la boucle interne ne contient que des divis
 | `java-single` | `java/` (SpectralNormSingle.java) |
 | `csharp-single` | `csharp/` (Program.cs) |
 | `nim-single` | `nim/` (main.nim) |
-| `python-single` | `python/` (main.py) |
 
 ## Pourquoi pas les astuces
 

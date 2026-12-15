@@ -44,12 +44,10 @@ valeurs, pas de saut en avant du générateur. En plus :
 - **Les threads de la bibliothèque standard du langage**, créés puis attendus à chaque bloc :
   `pthread_create`/`pthread_join` en C, `std::thread::scope` en Rust, `std.Thread.spawn`/`join`
   en Zig, `Thread` en Tenor, Java et C#, des goroutines et un `sync.WaitGroup` en Go,
-  `std/typedthreads` en Nim, `threading.Thread` en Python.
+  `std/typedthreads` en Nim.
 - **Interdit** : les pools de threads et les bibliothèques de parallélisme, plusieurs générateurs
   (un par thread, avec saut en avant), un pipeline (générateur, convertisseurs et écrivain qui
   tournent en même temps) et tout autre découpage que les T blocs contigus de lignes ci-dessus.
-- **Python** : la version CPython par défaut a un verrou global (GIL) ; ses threads n'exécutent
-  pas de code Python en même temps.
 - La sortie doit être identique à `expected.txt` et à celle de `c-single`, pour toute valeur de
   BENCH_CPU (`make check ALGO=fasta`).
 
@@ -65,4 +63,3 @@ valeurs, pas de saut en avant du générateur. En plus :
 | `java` | `java/` (Fasta.java) |
 | `csharp` | `csharp/` (Program.cs) |
 | `nim` | `nim/` (main.nim) |
-| `python` | `python/` (main.py) |

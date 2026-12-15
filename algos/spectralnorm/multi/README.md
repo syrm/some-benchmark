@@ -42,14 +42,11 @@ résultat est donc identique à celui du single, quel que soit T. En plus :
 - **Les threads de la bibliothèque standard du langage**, créés puis attendus à chaque produit
   (un fork-join par produit) : `pthread_create`/`pthread_join` en C, `std::thread::scope` en Rust,
   `std.Thread.spawn`/`join` en Zig, `Thread` en Tenor, Java et C#, des goroutines et un
-  `sync.WaitGroup` en Go, `std/typedthreads` en Nim, `threading.Thread` en Python.
+  `sync.WaitGroup` en Go, `std/typedthreads` en Nim.
 - **Interdit** : les pools de threads et les bibliothèques de parallélisme (rayon, OpenMP,
-  `Parallel.For`, `ExecutorService`, `multiprocessing`…), les barrières ou synchronisations écrites
+  `Parallel.For`, `ExecutorService`…), les barrières ou synchronisations écrites
   à la main, le découpage dynamique (compteur atomique de lignes) et tout autre découpage que les
   T blocs contigus ci-dessus.
-- **Python** : la version CPython par défaut a un verrou global (GIL) ; ses threads n'exécutent
-  pas de code Python en même temps. C'est la mesure de ce que donnent les threads standard du
-  langage, pas un défaut du programme.
 - La sortie doit être identique octet par octet à `expected.txt` et à celle de `c-single`, pour
   toute valeur de BENCH_CPU (`make check ALGO=spectralnorm`).
 
@@ -65,4 +62,3 @@ résultat est donc identique à celui du single, quel que soit T. En plus :
 | `java` | `java/` (SpectralNorm.java) |
 | `csharp` | `csharp/` (Program.cs) |
 | `nim` | `nim/` (main.nim) |
-| `python` | `python/` (main.py) |

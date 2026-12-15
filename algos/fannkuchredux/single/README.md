@@ -46,8 +46,8 @@ Arguments : `n` en premier argument (11 si absent). Le tableau single utilise la
   octets), les tables de masques précalculées, le déroulement par cycles de permutations
   (paires ou groupes de 6), le calcul sans branche du signe ou de l'avancement, et le saut du
   premier retournement.
-- Le compilateur garde ses options habituelles du `README.md` (`-O3`, `-march=native`, LTO…) et
-  peut vectoriser de lui-même ce qu'il veut.
+- Le compilateur garde les options communes du `README.md` (`-O3` sur la base x86-64, sans LTO)
+  et peut vectoriser de lui-même ce qu'il veut.
 - La sortie doit être identique octet par octet à celle de `c-single` (`make check ALGO=fannkuchredux`).
 
 ## Programmes conformes
@@ -62,7 +62,6 @@ Arguments : `n` en premier argument (11 si absent). Le tableau single utilise la
 | `java-single` | `java/` (FannkuchReduxSingle.java) |
 | `csharp-single` | `csharp/` (Program.cs) |
 | `nim-single` | `nim/` (main.nim) |
-| `python-single` | `python/` (main.py) |
 
 ## Pourquoi pas les astuces
 

@@ -58,4 +58,3 @@ Entrée : la sortie de fasta, sur l'entrée standard. Le tableau single utilise 
 | `java-single` | `java/` (RevCompSingle.java) |
 | `csharp-single` | `csharp/` (Program.cs) |
 | `nim-single` | `nim/` (main.nim) |
-| `python-single` | `python/` (main.py) |

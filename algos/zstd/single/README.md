@@ -1,7 +1,7 @@
 # zstd : algorithme du tableau single
 
 Tous les programmes du tableau single de zstd font **exactement** le travail ci-dessous. Ce
-benchmark compare des bibliothèques Zstandard plus que des langages : seuls Tenor et Python ont un
+benchmark compare des bibliothèques Zstandard plus que des langages : seul Tenor a un
 codec dans leur bibliothèque standard ; les autres appellent libzstd, l'implémentation de référence.
 
 Programme de référence : `c/main.c` (label `c-single`).
@@ -28,8 +28,8 @@ utilise la taille de `bench-sizes.txt` (`2 1`).
 ## Règles
 
 - **Un seul thread.** Pas de compression multithread de libzstd (`ZSTD_c_nbWorkers` à 0).
-- **Le codec Zstandard de la bibliothèque standard** quand il existe : `tenor.util.zstd` en Tenor,
-  `compression.zstd` en Python (qui alloue le résultat de chaque décompression). Sinon **libzstd
+- **Le codec Zstandard de la bibliothèque standard** quand il existe : `tenor.util.zstd` en Tenor.
+  Sinon **libzstd
   du système** par l'interface C du langage : directement en C et en Zig, `zstd-sys` en Rust, cgo
   en Go, P/Invoke en C#, `importc` en Nim, `java.lang.foreign` en Java.
 - **Paramètres par défaut du niveau**, somme de contrôle et taille du contenu dans la trame.
@@ -50,4 +50,3 @@ utilise la taille de `bench-sizes.txt` (`2 1`).
 | `java-single` | `java/` (ZstdSingle.java) |
 | `csharp-single` | `csharp/` (Program.cs) |
 | `nim-single` | `nim/` (main.nim) |
-| `python-single` | `python/` (main.py) |

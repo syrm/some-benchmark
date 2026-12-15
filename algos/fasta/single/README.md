@@ -69,7 +69,6 @@ Les tables IUB et HOMO sont celles de `c/main.c`. Arguments : `n` en premier arg
 | `java-single` | `java/` (FastaSingle.java) |
 | `csharp-single` | `csharp/` (Program.cs) |
 | `nim-single` | `nim/` (main.nim) |
-| `python-single` | `python/` (main.py) |
 
 ## Pourquoi pas les astuces
 

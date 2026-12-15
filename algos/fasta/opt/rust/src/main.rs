@@ -1,15 +1,19 @@
-// fasta, optimized table (see algos/OPT.md): the single-thread algorithm, one linear congruential
-// generator stepped once per nucleotide, with the linear search of the single program in the
-// cumulative probabilities done at compile time (const fn) for each of the 139968 values of the
-// generator: a lookup table per alphabet, indexed by the generator state. The lines of 60 are
-// written one by one through a BufWriter of the standard library (default capacity).
+// fasta, optimized table (see algos/OPT.md): the algorithm of the multi-thread table, the
+// single-thread algorithm by blocks of 1024 lines; for each block the main thread steps the linear
+// congruential generator once per nucleotide, BENCH_CPU threads (contiguous runs of lines, created
+// then joined for every block) choose the nucleotides by the linear search of the single program,
+// then the main thread writes the block. A lookup table indexed by the generator state would
+// replace the linear search, i.e. change the work (see the criterion in algos/OPT.md): the
+// program is the one of the multi-thread table.
 
 use std::io::{self, BufWriter, Write};
+use std::thread;
 
 const IM: u32 = 139968;
 const IA: u32 = 3877;
 const IC: u32 = 29573;
 const LINE: usize = 60;
+const BLOCK_LINES: usize = 1024;
 
 const ALU: &[u8] = b"GGCCGGGCGCGGTGGCTCACGCCTGTAATCCCAGCACTTTGG\
 GAGGCCGAGGCGGGCGGATCACCTGAGGTCAGGAGTTCGAGA\
@@ -19,37 +23,14 @@ GCTACTCGGGAGGCTGAGGCAGGAGAATCGCTTGAACCCGGG\
 AGGCGGAGGTTGCAGTGAGCCGAGATCGCGCCACTGCACTCC\
 AGCCTGGGCGACAGAGCGAGACTCCGTCTCAAAAA";
 
-/// The nucleotide of every generator state s, chosen as the single program does with
-/// r = s / IM: the first symbol whose cumulative probability exceeds r (the last one otherwise);
-/// the search resumes where it stopped for s - 1, since r grows with s: the same symbol, in
-/// fewer steps.
-const fn lookup<const K: usize>(symbols: &[u8; K], probabilities: &[f64; K]) -> [u8; IM as usize] {
-    let mut cumulative = [0.0; K];
-    let mut sum = 0.0;
-    let mut i = 0;
-    while i < K {
-        sum += probabilities[i];
-        cumulative[i] = sum;
-        i += 1;
-    }
-    let mut table = [0u8; IM as usize];
-    let mut s = 0;
-    let mut j = 0;
-    while s < IM as usize {
-        let r = s as f64 / IM as f64;
-        while j < K - 1 && r >= cumulative[j] {
-            j += 1;
-        }
-        table[s] = symbols[j];
-        s += 1;
-    }
-    table
-}
+struct Random(u32);
 
-static IUB: [u8; IM as usize] = lookup(b"acgtBDHKMNRSVWY",
-    &[0.27, 0.12, 0.12, 0.27, 0.02, 0.02, 0.02, 0.02, 0.02, 0.02, 0.02, 0.02, 0.02, 0.02, 0.02]);
-static HOMO: [u8; IM as usize] = lookup(b"acgt",
-    &[0.3029549426680, 0.1979883004921, 0.1975473066391, 0.3015094502008]);
+impl Random {
+    fn next(&mut self) -> f64 {
+        self.0 = (self.0 * IA + IC) % IM;
+        self.0 as f64 / IM as f64
+    }
+}
 
 fn repeat(out: &mut impl Write, header: &str, mut count: usize) -> io::Result<()> {
     out.write_all(header.as_bytes())?;
@@ -68,18 +49,59 @@ fn repeat(out: &mut impl Write, header: &str, mut count: usize) -> io::Result<()
     Ok(())
 }
 
-fn random(out: &mut impl Write, seed: &mut u32, header: &str, table: &[u8; IM as usize], mut count: usize) -> io::Result<()> {
-    out.write_all(header.as_bytes())?;
-    let mut line = [0u8; LINE + 1];
-    while count > 0 {
-        let n = count.min(LINE);
-        for c in &mut line[..n] {
-            *seed = (*seed * IA + IC) % IM;
-            *c = table[*seed as usize];
+fn threads() -> usize {
+    std::env::var("BENCH_CPU").ok().and_then(|s| s.parse().ok()).filter(|&t| t > 0)
+        .unwrap_or_else(|| thread::available_parallelism().map(|p| p.get()).unwrap_or(1))
+}
+
+fn lines(r: &[f64], out: &mut [u8], cumulative: &[f64], symbols: &[u8]) {
+    let k = symbols.len();
+    for (values, line) in r.chunks(LINE).zip(out.chunks_mut(LINE + 1)) {
+        for (c, &x) in line.iter_mut().zip(values) {
+            let mut j = 0;
+            while j < k - 1 && x >= cumulative[j] {
+                j += 1;
+            }
+            *c = symbols[j];
         }
-        line[n] = b'\n';
-        out.write_all(&line[..n + 1])?;
-        count -= n;
+        line[values.len()] = b'\n';
+    }
+}
+
+fn random(out: &mut impl Write, rng: &mut Random, header: &str, symbols: &[u8], probabilities: &[f64], mut count: usize) -> io::Result<()> {
+    let mut cumulative = Vec::with_capacity(probabilities.len());
+    let mut sum = 0.0;
+    for p in probabilities {
+        sum += p;
+        cumulative.push(sum);
+    }
+    out.write_all(header.as_bytes())?;
+    let nt = threads();
+    let mut r = vec![0.0f64; BLOCK_LINES * LINE];
+    let mut block = vec![0u8; BLOCK_LINES * (LINE + 1)];
+    while count > 0 {
+        let m = count.min(BLOCK_LINES * LINE);
+        let nl = (m + LINE - 1) / LINE;
+        for x in &mut r[..m] {
+            *x = rng.next();
+        }
+        let cumulative = &cumulative[..];
+        let values = &r[..m];
+        thread::scope(|scope| {
+            let mut rest = &mut block[..m + nl];
+            let mut first = 0;
+            for t in 0..nt {
+                let last = nl * (t + 1) / nt;
+                let end = (last * LINE).min(m);
+                let (part, tail) = rest.split_at_mut(end - first * LINE + (last - first));
+                rest = tail;
+                let vals = &values[first * LINE..end];
+                scope.spawn(move || lines(vals, part, cumulative, symbols));
+                first = last;
+            }
+        });
+        out.write_all(&block[..m + nl])?;
+        count -= m;
     }
     Ok(())
 }
@@ -88,9 +110,11 @@ fn main() -> io::Result<()> {
     let n: usize = std::env::args().nth(1).and_then(|s| s.parse().ok()).unwrap_or(1000);
     let stdout = io::stdout();
     let mut out = BufWriter::new(stdout.lock());
-    let mut seed = 42;
+    let mut rng = Random(42);
     repeat(&mut out, ">ONE Homo sapiens alu\n", n * 2)?;
-    random(&mut out, &mut seed, ">TWO IUB ambiguity codes\n", &IUB, n * 3)?;
-    random(&mut out, &mut seed, ">THREE Homo sapiens frequency\n", &HOMO, n * 5)?;
+    random(&mut out, &mut rng, ">TWO IUB ambiguity codes\n", b"acgtBDHKMNRSVWY",
+        &[0.27, 0.12, 0.12, 0.27, 0.02, 0.02, 0.02, 0.02, 0.02, 0.02, 0.02, 0.02, 0.02, 0.02, 0.02], n * 3)?;
+    random(&mut out, &mut rng, ">THREE Homo sapiens frequency\n", b"acgt",
+        &[0.3029549426680, 0.1979883004921, 0.1975473066391, 0.3015094502008], n * 5)?;
     out.flush()
 }

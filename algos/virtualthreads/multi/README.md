@@ -18,21 +18,25 @@ main(n) :
 ```
 
 Arguments : `n` en premier argument. Le tableau multi utilise la taille de `bench-sizes.txt`
-(100 000).
+(1 000 000).
 
 ## Règles
 
 - **Les tâches légères et les canaux de la bibliothèque standard du langage, avec la
   configuration par défaut de leur runtime** : `VirtualThread` et `BlockingQueue` en Tenor,
   goroutines et canaux en Go, threads virtuels et `ArrayBlockingQueue` en Java, tâches `async` et
-  `System.Threading.Channels` en C#, `std/asyncdispatch` en Nim, `asyncio` en Python. Rust n'a pas
+  `System.Threading.Channels` en C# et `std/asyncdispatch` en Nim. Rust n'a pas
   de tâches légères standard : il utilise tokio (`#[tokio::main]`, runtime par défaut).
-- **C et Zig n'ont pas de tâches légères standard** : ils utilisent les threads système de
-  leur bibliothèque standard, avec la configuration par défaut (un thread système détaché par tâche, `sched_yield`/`std.Thread.yield`, attente par compteur sous mutex et variable de condition) : `pthread` en C,
-  `std.Thread` avec `std.Io.Mutex` et `std.Io.Condition` en Zig. Chaque tâche est donc un thread
-  du noyau : le coût de leur création et des changements de contexte fait partie du résultat.
-- **Pas de `BENCH_CPU`** : le tableau est mesuré à `BENCH_CPU=8` comme les autres, mais le
-  nombre de threads porteurs est celui du runtime par défaut.
+- **C n'a pas de tâches légères standard** : il utilise libuv (†), la boucle d'événements de
+  référence de C (Node.js, Julia, Neovim), avec sa boucle par défaut sur un thread : chaque tâche est un minuteur libuv mené par son callback : 10 minuteurs de 0 ms pour rendre la main, un de 1 ms pour dormir.
+  Une tâche est la machine à états qu'un compilateur fait d'une fonction `async`, écrite à la main ;
+  l'ordonnancement reste celui de libuv.
+- **Zig n'a pas de tâches légères utilisables** : `std.Io.Evented` (fibers sur io_uring ou Grand
+  Central Dispatch) existe dans la bibliothèque standard, mais ne compile pas en Zig 0.17.1. Zig
+  utilise donc libuv (†) comme C, appelé par lien direct (`extern fn`, comme libzstd dans zstd),
+  avec le même programme. À reprendre avec `std.Io.Evented` quand il compilera.
+- **Pas de `BENCH_CPU`** : le tableau est mesuré avec le même `BENCH_CPU` que les autres (3 pour le
+  rapport publié), mais le nombre de threads porteurs est celui du runtime par défaut.
 - **Une tâche par i, toutes lancées avant d'attendre** : pas de lots, pas de pool limité.
 - La sortie doit être identique à `expected.txt` (`make check ALGO=virtualthreads`).
 
@@ -46,6 +50,5 @@ Arguments : `n` en premier argument. Le tableau multi utilise la taille de `benc
 | `java` | `java/` (virtualthreads.java) |
 | `csharp` | `csharp/` (Program.cs) |
 | `nim` | `nim/` (main.nim) |
-| `python` | `python/` (main.py) |
-| `c` | `c/` (main.c, pthreads) |
-| `zig` | `zig/` (main.zig, std.Thread) |
+| `c` | `c/` (main.c, libuv) |
+| `zig` | `zig/` (main.zig, libuv) |

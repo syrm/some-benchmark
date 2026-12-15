@@ -39,9 +39,9 @@ Entrée : la sortie de fasta, sur l'entrée standard. Le tableau single utilise 
 - **Un seul thread.** Pas de pool de threads, pas de `BENCH_CPU`.
 - **La table de hachage standard du langage**, avec son hachage par défaut :
   `std::collections::HashMap` en Rust, `std.AutoHashMap` en Zig, `tenor.util.HashMap` en Tenor,
-  `map` en Go, `HashMap<Long, Integer>` en Java, `Dictionary<long, int>` en C#, `Table` en Nim,
-  `dict` en Python. C n'en a pas : une table à adressage ouvert écrite dans le programme (sondage
-  linéaire, doublée à moitié pleine, hachage multiplicatif).
+  `map` en Go, `HashMap<Long, Integer>` en Java, `Dictionary<long, int>` en C# et `Table` en Nim.
+  C n'en a pas : khash de klib, sa table de référence (`KHASH_MAP_INIT_INT64`, hachage par
+  défaut), en-tête `khash.h` copié à côté du programme.
 - **Une table complète par longueur k**, y compris pour les cinq motifs (on ne compte pas
   seulement le motif cherché), et **la clé recalculée par une boucle de k** à chaque position.
 - **Interdit** : la clé glissante (décalage et masque), les tableaux de comptes indexés
@@ -62,4 +62,3 @@ Entrée : la sortie de fasta, sur l'entrée standard. Le tableau single utilise 
 | `java-single` | `java/` (KNucleotideSingle.java) |
 | `csharp-single` | `csharp/` (Program.cs) |
 | `nim-single` | `nim/` (main.nim) |
-| `python-single` | `python/` (main.py) |

@@ -31,12 +31,10 @@ Les règles du single s'appliquent toutes. En plus :
 - **Les threads de la bibliothèque standard du langage**, créés puis attendus pour chaque
   séquence : `pthread_create`/`pthread_join` en C, `std::thread::scope` en Rust,
   `std.Thread.spawn`/`join` en Zig, `Thread` en Tenor, Java et C#, des goroutines et un
-  `sync.WaitGroup` en Go, `std/typedthreads` en Nim, `threading.Thread` en Python.
+  `sync.WaitGroup` en Go, `std/typedthreads` en Nim.
 - **Interdit** : les pools de threads et les bibliothèques de parallélisme, la lecture ou
   l'écriture recouvertes par le calcul, une séquence par thread, et tout autre découpage que les
   T blocs contigus de lignes de sortie ci-dessus.
-- **Python** : la version CPython par défaut a un verrou global (GIL) ; ses threads n'exécutent
-  pas de code Python en même temps.
 - La sortie doit être identique à `expected.txt` et à celle de `c-single`, pour toute valeur de
   BENCH_CPU (`make check ALGO=revcomp`).
 
@@ -52,4 +50,3 @@ Les règles du single s'appliquent toutes. En plus :
 | `java` | `java/` (RevComp.java) |
 | `csharp` | `csharp/` (Program.cs) |
 | `nim` | `nim/` (main.nim) |
-| `python` | `python/` (main.py) |

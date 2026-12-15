@@ -35,7 +35,7 @@ entières ci-dessus donnent exactement la même sortie (`expected.txt`).
 - **Un seul thread.** Pas de pool de threads, pas de `BENCH_CPU`.
 - **Les entiers multiprécision standard du langage** : `tenor.math.BigInteger` en Tenor,
   `std.math.big.int.Managed` en Zig, `math/big` en Go, `java.math.BigInteger` en Java,
-  `System.Numerics.BigInteger` en C#, `int` en Python. C et Nim n'en ont pas : ils appellent GMP
+  `System.Numerics.BigInteger` en C#. C et Nim n'en ont pas : ils appellent GMP
   (`mpz_t`, déclarations dans le programme pour Nim). Rust n'en a pas non plus : il utilise la
   bibliothèque `num-bigint`.
 - **Les opérations ci-dessus, dans cet ordre** ; une multiplication ou une division par un petit
@@ -57,4 +57,3 @@ entières ci-dessus donnent exactement la même sortie (`expected.txt`).
 | `java-single` | `java/` (BignumsSingle.java) |
 | `csharp-single` | `csharp/` (Program.cs) |
 | `nim-single` | `nim/` (main.nim) |
-| `python-single` | `python/` (main.py) |

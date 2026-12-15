@@ -1,8 +1,10 @@
-// fasta, optimized table (see algos/OPT.md): the single-thread algorithm, one linear congruential
-// generator stepped once per nucleotide, with the linear search of the single program in the
-// cumulative probabilities done at compile time (comptime) for each of the 139968 values of the
-// generator: a lookup table per alphabet, indexed by the generator state. The compatibility block
-// at the end ports the I/O and arguments to the std.Io API of Zig 0.17.
+// fasta, optimized table (see algos/OPT.md): the algorithm of the multi-thread table, the
+// single-thread algorithm by blocks of 1024 lines; for each block the main thread steps the linear
+// congruential generator once per nucleotide, BENCH_CPU threads (contiguous runs of lines, created
+// then joined for every block) choose the nucleotides by the linear search of the single program,
+// then the main thread writes the block. A lookup table indexed by the generator state would
+// replace the linear search, i.e. change the work (see the criterion in algos/OPT.md): the
+// program is the one of the multi-thread table.
 
 const std = @import("std");
 
@@ -10,6 +12,7 @@ const IM: u32 = 139968;
 const IA: u32 = 3877;
 const IC: u32 = 29573;
 const LINE = 60;
+const BLOCK_LINES = 1024;
 
 const ALU = "GGCCGGGCGCGGTGGCTCACGCCTGTAATCCCAGCACTTTGG" ++
     "GAGGCCGAGGCGGGCGGATCACCTGAGGTCAGGAGTTCGAGA" ++
@@ -19,47 +22,12 @@ const ALU = "GGCCGGGCGCGGTGGCTCACGCCTGTAATCCCAGCACTTTGG" ++
     "AGGCGGAGGTTGCAGTGAGCCGAGATCGCGCCACTGCACTCC" ++
     "AGCCTGGGCGACAGAGCGAGACTCCGTCTCAAAAA";
 
-/// The nucleotide of every generator state s, chosen as the single program does with
-/// r = s / IM: the first symbol whose cumulative probability exceeds r (the last one otherwise).
-/// Since r grows with s, each symbol covers one range of states: the search walks s once and
-/// records where each range starts; the table is the concatenation of the ranges (writing the
-/// states one by one is very slow at compile time in Zig 0.17).
-fn lookup(comptime symbols: []const u8, comptime probabilities: [symbols.len]f64) [IM]u8 {
-    @setEvalBranchQuota(10_000_000);
-    const k = symbols.len;
-    var cumulative: [k]f64 = undefined;
-    var sum: f64 = 0;
-    for (probabilities, 0..) |p, i| {
-        sum += p;
-        cumulative[i] = sum;
-    }
-    var bounds: [k + 1]u32 = undefined;
-    bounds[0] = 0;
-    var s: u32 = 0;
-    var j: usize = 0;
-    while (s < IM) : (s += 1) {
-        const r = @as(f64, @floatFromInt(s)) / @as(f64, @floatFromInt(IM));
-        while (j < k - 1 and r >= cumulative[j]) {
-            j += 1;
-            bounds[j] = s;
-        }
-    }
-    while (j < k) {
-        j += 1;
-        bounds[j] = IM;
-    }
-    var table: []const u8 = "";
-    for (symbols, 0..) |c, i| {
-        const run: [bounds[i + 1] - bounds[i]]u8 = @splat(c);
-        table = table ++ run;
-    }
-    return table[0..IM].*;
-}
-
-const iub = lookup("acgtBDHKMNRSVWY", .{ 0.27, 0.12, 0.12, 0.27, 0.02, 0.02, 0.02, 0.02, 0.02, 0.02, 0.02, 0.02, 0.02, 0.02, 0.02 });
-const homo = lookup("acgt", .{ 0.3029549426680, 0.1979883004921, 0.1975473066391, 0.3015094502008 });
-
 var seed: u32 = 42;
+
+fn randomNext() f64 {
+    seed = (seed * IA + IC) % IM;
+    return @as(f64, @floatFromInt(seed)) / @as(f64, @floatFromInt(IM));
+}
 
 fn repeat(out: *std.Io.Writer, header: []const u8, count_in: usize) !void {
     try out.writeAll(header);
@@ -78,19 +46,58 @@ fn repeat(out: *std.Io.Writer, header: []const u8, count_in: usize) !void {
     }
 }
 
-fn random(out: *std.Io.Writer, header: []const u8, table: *const [IM]u8, count_in: usize) !void {
+fn lines(r: []const f64, block: []u8, cumulative: []const f64, symbols: []const u8, m: usize, first: usize, last: usize) void {
+    const k = symbols.len;
+    for (first..last) |l| {
+        const start = l * LINE;
+        const n = @min(m - start, LINE);
+        const at = l * (LINE + 1);
+        for (0..n) |i| {
+            const x = r[start + i];
+            var j: usize = 0;
+            while (j < k - 1 and x >= cumulative[j]) j += 1;
+            block[at + i] = symbols[j];
+        }
+        block[at + n] = '\n';
+    }
+}
+
+/// BENCH_CPU (benchmark harness) when it holds a positive number, else the processors available.
+fn benchCpu() !usize {
+    if (std.c.getenv("BENCH_CPU")) |p| {
+        const n = std.fmt.parseInt(usize, std.mem.span(p), 10) catch 0;
+        if (n > 0) return n;
+    }
+    return std.Thread.getCpuCount();
+}
+
+fn random(out: *std.Io.Writer, header: []const u8, comptime symbols: []const u8, probabilities: [symbols.len]f64, count_in: usize) !void {
+    var cumulative: [symbols.len]f64 = undefined;
+    var sum: f64 = 0;
+    for (probabilities, 0..) |p, i| {
+        sum += p;
+        cumulative[i] = sum;
+    }
     try out.writeAll(header);
-    var line: [LINE + 1]u8 = undefined;
+    const allocator = std.heap.c_allocator;
+    const running = try allocator.alloc(std.Thread, try benchCpu());
+    defer allocator.free(running);
+    const nt = running.len;
+    const r = try allocator.alloc(f64, BLOCK_LINES * LINE);
+    defer allocator.free(r);
+    const block = try allocator.alloc(u8, BLOCK_LINES * (LINE + 1));
+    defer allocator.free(block);
     var count = count_in;
     while (count > 0) {
-        const n = @min(count, LINE);
-        for (line[0..n]) |*c| {
-            seed = (seed * IA + IC) % IM;
-            c.* = table[seed];
+        const m = @min(count, BLOCK_LINES * LINE);
+        const nl = (m + LINE - 1) / LINE;
+        for (r[0..m]) |*x| x.* = randomNext();
+        for (running, 0..) |*t, k| {
+            t.* = try std.Thread.spawn(.{}, lines, .{ r, block, &cumulative, symbols, m, nl * k / nt, nl * (k + 1) / nt });
         }
-        line[n] = '\n';
-        try out.writeAll(line[0 .. n + 1]);
-        count -= n;
+        for (running) |t| t.join();
+        try out.writeAll(block[0 .. m + nl]);
+        count -= m;
     }
 }
 
@@ -100,8 +107,8 @@ fn originalMain() !void {
     _ = arg_it.skip();
     const n: usize = if (arg_it.next()) |a| try std.fmt.parseInt(usize, a, 10) else 1000;
     try repeat(out, ">ONE Homo sapiens alu\n", n * 2);
-    try random(out, ">TWO IUB ambiguity codes\n", &iub, n * 3);
-    try random(out, ">THREE Homo sapiens frequency\n", &homo, n * 5);
+    try random(out, ">TWO IUB ambiguity codes\n", "acgtBDHKMNRSVWY", .{ 0.27, 0.12, 0.12, 0.27, 0.02, 0.02, 0.02, 0.02, 0.02, 0.02, 0.02, 0.02, 0.02, 0.02, 0.02 }, n * 3);
+    try random(out, ">THREE Homo sapiens frequency\n", "acgt", .{ 0.3029549426680, 0.1979883004921, 0.1975473066391, 0.3015094502008 }, n * 5);
 }
 
 // ---- Adaptation: Zig 0.17 compatibility (std.Io replaces std.io and std.process.args) ----

@@ -59,7 +59,6 @@ Arguments : `n` en premier argument (21 si absent). Le tableau single utilise la
 | `java-single` | `java/` (BinaryTreesSingle.java) |
 | `csharp-single` | `csharp/` (Program.cs) |
 | `nim-single` | `nim/` (main.nim) |
-| `python-single` | `python/` (main.py) |
 
 ## Pourquoi pas les pools et les arènes
 

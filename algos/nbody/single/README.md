@@ -42,7 +42,7 @@ Arguments : `n` en premier argument (1000 si absent). Le tableau single utilise 
 
 - **Un seul thread.** Pas de pool de threads, pas de `BENCH_CPU`.
 - **Les corps sont des enregistrements** : `struct` en C, Rust, Zig, Go, C# et Nim, objets d'une
-  classe en Tenor, Java et Python. Pas de tableaux séparés par coordonnée.
+  classe en Tenor et Java. Pas de tableaux séparés par coordonnée.
 - **Une racine carrée exacte par paire** (`sqrt` de la bibliothèque standard), dans l'ordre des
   opérations ci-dessus. En Go, les conversions `float64()` empêchent les multiplications-additions
   fusionnées (FMA).
@@ -63,4 +63,3 @@ Arguments : `n` en premier argument (1000 si absent). Le tableau single utilise 
 | `java-single` | `java/` (NBodySingle.java) |
 | `csharp-single` | `csharp/` (Program.cs) |
 | `nim-single` | `nim/` (main.nim) |
-| `python-single` | `python/` (main.py) |

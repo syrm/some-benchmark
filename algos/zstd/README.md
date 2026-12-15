@@ -4,7 +4,7 @@
 > mesuré ci-dessous (aircompressor) a été remplacé par un appel de libzstd via `java.lang.foreign`.
 
 Compression et décompression Zstandard par l’implémentation en Tenor de `tenor.util.zstd`, comparées à la
-bibliothèque de référence libzstd 1.5.7 appelée depuis C, Rust et Python, et à une implémentation en Java pur.
+bibliothèque de référence libzstd 1.5.7 appelée depuis C et Rust, et à une implémentation en Java pur.
 
 ## Travail mesuré
 
@@ -25,11 +25,10 @@ Arguments : taille des corpus en Mio (8 par défaut), nombre d’exécutions chr
 
 ```sh
 tools/tenorc.sh -o zstd.exe examples/algos/zstd/single/tenor && ./zstd.exe 8 10
-clang -pipe -Wall -O3 -static examples/algos/zstd/single/c/main.c -lzstd -o zstd-c.exe && ./zstd-c.exe 8 10
+clang -O3 examples/algos/zstd/single/c/main.c -lzstd -o zstd-c.exe && ./zstd-c.exe 8 10
 cargo build --release --manifest-path examples/algos/zstd/single/rust/Cargo.toml   # puis zstd-rust 8 10
 javac -cp aircompressor-0.27.jar -d jz examples/algos/zstd/multi/java/ZstdBench.java
 java --sun-misc-unsafe-memory-access=allow -cp "jz;aircompressor-0.27.jar" ZstdBench 8 10
-python3 -I examples/algos/zstd/single/python/main.py 8 10
 ```
 
 * C : libzstd 1.5.7 du paquet MSYS2 mingw64 (décodeur Huffman en assembleur et chemins BMI2 choisis à
@@ -41,19 +40,15 @@ python3 -I examples/algos/zstd/single/python/main.py 8 10
   compresseur réalise la stratégie « double fast » du niveau 3 mais pas la stratégie « fast » des niveaux 1 et 2
   (`UnsupportedOperationException`) ; le programme écrit « level 1: unsupported » à la place des deux vérifications
   du niveau 1. Compresseur et décompresseur réutilisés, décompression dans un tableau préalloué.
-* Python : module standard `compression.zstd` de CPython 3.14.8 (MSYS2), liaison de libzstd 1.5.7 ; compresseur
-  réutilisé (taille annoncée par `set_pledged_input_size`, somme de contrôle). Le module ne décompresse pas dans un
-  tampon existant et un `ZstdDecompressor` ne lit qu’une trame : chaque décompression est un appel de
-  `compression.zstd.decompress`, qui crée son contexte et alloue le résultat.
 
 ## Mesures
 
 23 octobre 2026, Intel Core i9-12900K, Windows 10, clang/LLVM 23.1.3, Tenor par le générateur LLVM par
 défaut (cible `x86-64-v2` ; « native » : `--target-cpu native`), après les optimisations du générateur et
 l’adoption de `tenor.util.Bytes` par `tenor.util.zstd` ([llvm-backend.md](../../docs/llvm-backend.md)). Cinq manches
-alternant les six programmes, chacune donnant le meilleur de 10 exécutions ; médiane des manches [minimum, maximum],
-en Mo/s. Sortie standard identique d’une manche à l’autre pour chaque programme, et identique à celle de Tenor pour C,
-Rust et Python. D’autres sessions tournaient sur la machine pendant la série (la série précédente du même jour donnait
+alternant les cinq programmes, chacune donnant le meilleur de 10 exécutions ; médiane des manches [minimum, maximum],
+en Mo/s. Sortie standard identique d’une manche à l’autre pour chaque programme, et identique à celle de Tenor pour C
+et Rust. D’autres sessions tournaient sur la machine pendant la série (la série précédente du même jour donnait
 3 à 4 % de plus à C comme à Tenor).
 
 | Corpus, niveau | Implémentation | Taux | Compression | Décompression |
@@ -63,33 +58,26 @@ Rust et Python. D’autres sessions tournaient sur la machine pendant la série 
 | text, 1 | C (libzstd) | 2,636 | 374 [372, 374] | 1364 [1348, 1387] |
 | text, 1 | Rust (zstd-sys) | 2,636 | 348 [341, 349] | 1294 [1284, 1306] |
 | text, 1 | Java (aircompressor) | — | non disponible ¹ | — |
-| text, 1 | Python (compression.zstd) | 2,636 | 353 [340, 355] | 801 [774, 862] |
 | text, 3 | Tenor | 2,848 | 187 [182, 188] | 669 [645, 685] |
 | text, 3 | Tenor native | 2,848 | 184 [180, 193] | 699 [684, 708] |
 | text, 3 | C (libzstd) | 2,851 | 254 [252, 255] | 1244 [1228, 1253] |
 | text, 3 | Rust (zstd-sys) | 2,851 | 251 [250, 252] | 1179 [1141, 1198] |
 | text, 3 | Java (aircompressor) | 2,833 | 176 [172, 177] | 841 [778, 851] |
-| text, 3 | Python (compression.zstd) | 2,851 | 241 [235, 245] | 676 [626, 737] |
 | binary, 1 | Tenor | 1,982 | 331 [325, 334] | 737 [716, 739] |
 | binary, 1 | Tenor native | 1,982 | 364 [356, 365] | 763 [745, 765] |
 | binary, 1 | C (libzstd) | 1,983 | 564 [563, 568] | 1220 [1195, 1221] |
 | binary, 1 | Rust (zstd-sys) | 1,983 | 490 [481, 491] | 1065 [1040, 1066] |
 | binary, 1 | Java (aircompressor) | — | non disponible ¹ | — |
-| binary, 1 | Python (compression.zstd) | 1,983 | 503 [498, 508] | 758 [728, 819] |
 | binary, 3 | Tenor | 2,017 | 202 [198, 218] | 810 [797, 828] |
 | binary, 3 | Tenor native | 2,017 | 203 [202, 213] | 839 [827, 840] |
 | binary, 3 | C (libzstd) | 2,018 | 348 [342, 349] | 1345 [1338, 1347] |
 | binary, 3 | Rust (zstd-sys) | 2,018 | 323 [312, 327] | 1133 [1107, 1134] |
 | binary, 3 | Java (aircompressor) | 2,015 | 172 [169, 178] | 758 [751, 769] |
-| binary, 3 | Python (compression.zstd) | 2,018 | 308 [301, 323] | 720 [701, 831] |
 
 ¹ aircompressor ne réalise pas la stratégie des niveaux 1 et 2.
 
 Tenor atteint 58 à 74 % du débit de compression de libzstd (C) et 53 à 60 % de son débit de décompression, avec des
-taux de compression égaux à 0,1 % près (mêmes stratégies et paramètres que la référence). Il compresse moins vite que
-Python (qui appelle la même libzstd : 66 à 78 % de son débit) et décompresse un peu moins vite que lui (90 et 99 %
-sur le texte, 97 % sur le binaire au niveau 1), sauf sur le binaire au niveau 3 (113 % ; Python paie l’allocation de
-chaque résultat). Face à Java pur au niveau 3, Tenor compresse plus vite (106 et 117 %) et décompresse moins vite le
+taux de compression égaux à 0,1 % près (mêmes stratégies et paramètres que la référence). Face à Java pur au niveau 3, Tenor compresse plus vite (106 et 117 %) et décompresse moins vite le
 texte (80 %) mais plus vite le binaire (107 %). La cible `native` (BMI2, AVX2) donne +7 à +10 % en compression au
 niveau 1 et +3 à +6 % en décompression, et reste neutre au niveau 3. Les trames produites par Tenor sont décodées par
 libzstd aussi vite que les siennes. Le tableau ci-dessus précède les optimisations suivantes du même jour.

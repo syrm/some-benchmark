@@ -35,7 +35,7 @@ Arguments : `n` en premier argument (27 si absent). Le tableau single utilise la
 - **Un seul thread.** Pas de pool de threads, pas de `BENCH_CPU`.
 - **Les entiers multiprécision standard du langage** : `tenor.math.BigInteger` en Tenor,
   `std.math.big.int.Managed` en Zig, `math/big` en Go, `java.math.BigInteger` en Java,
-  `System.Numerics.BigInteger` en C#, `int` en Python. C et Nim n'en ont pas : ils appellent GMP
+  `System.Numerics.BigInteger` en C#. C et Nim n'en ont pas : ils appellent GMP
   (`mpz_t`, déclarations dans le programme pour Nim). Rust n'en a pas non plus : il utilise la
   bibliothèque `num-bigint` (pure Rust, la plus utilisée).
 - **Toutes les opérations ci-dessus, dans cet ordre**, avec les multiplications par un petit
@@ -58,4 +58,3 @@ Arguments : `n` en premier argument (27 si absent). Le tableau single utilise la
 | `java-single` | `java/` (PiDigitsSingle.java) |
 | `csharp-single` | `csharp/` (Program.cs) |
 | `nim-single` | `nim/` (main.nim) |
-| `python-single` | `python/` (main.py) |
