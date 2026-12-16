@@ -54,6 +54,9 @@ func TestDOM(t *testing.T) {
 	}
 	// Exercise the historical rows, but use an ordinary name containing markup characters.
 	data["tables"].(map[string]any)["multi"].([]any)[0].(map[string]any)["algo"] = "N < 8 & <em>exact</em>"
+	// An écosystème table: the rows of the single-thread table under another key.
+	tables := data["tables"].(map[string]any)
+	tables["eco-single"] = tables["single"]
 	payload, _ := json.Marshal(data)
 	page := strings.Replace(string(template), "/*DATA*/null", string(payload), 1)
 	path := filepath.Join(t.TempDir(), "report.html")
@@ -70,6 +73,12 @@ assert(document.querySelector('.det a.src[href*="/blob/"]'), 'source link');
 assert([...document.querySelectorAll('#t th[title]')].some(th => th.title.includes('Compilation')), 'language tooltip');
 row().dispatchEvent(new KeyboardEvent('keydown', {key:'Enter', bubbles:true}));
 assert(!document.querySelector('.det') && row() === document.activeElement, 'details closed by keyboard');
+const shown = () => [...document.querySelectorAll('#tbl button')].filter(b => !b.hidden).map(b => b.dataset.v).join(' ');
+assert(!document.querySelector('#cat').hidden && !shown().includes('eco'), 'langage pur tables');
+document.querySelector('#cat [data-v="eco"]').click();
+assert(shown() === 'eco-single' && document.querySelector('#tbl [data-v="eco-single"]').getAttribute('aria-pressed') === 'true' && document.querySelector('#podh').textContent.includes('écosystème'), 'écosystème category');
+document.querySelector('#cat [data-v="pur"]').click();
+assert(document.querySelector('#tbl [data-v="multi"]').getAttribute('aria-pressed') === 'true', 'back to langage pur');
 document.querySelector('#tbl [data-v="single"]').click();
 document.querySelector('#met [data-v="mem"]').click();
 assert(document.querySelector('#gridh').textContent.includes('Mémoire') && document.querySelectorAll('#pod .r').length > 0, 'memory metric');

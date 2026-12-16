@@ -62,7 +62,8 @@ func exists(path string) bool {
 // rel is a path relative to the root.
 func (c *config) rel(path string) string { return strings.TrimPrefix(path, c.root+"/") }
 
-// runs lists the selected programs of a table (all, multi, single or opt; empty: every one).
+// runs lists the selected programs of a table (all, multi, single, opt, eco-multi or eco-single;
+// empty: every one).
 func (s *session) runs(table string) ([]suite.Run, error) {
 	all, err := s.algo.Runs(s.sel)
 	if err != nil || table == "" {
@@ -108,7 +109,11 @@ func (s *session) fastaInput(n string) (string, error) {
 		return file, nil
 	}
 	bin := filepath.Join(s.root, "algos", "fasta", "bin")
-	candidates := []string{filepath.Join(bin, "c-single.run"), filepath.Join(bin, "rust-single.run")}
+	// The single programs first; those of eco-single when there is no single table.
+	var candidates []string
+	for _, l := range []string{"c-single", "rust-single", "c-eco-single", "rust-eco-single"} {
+		candidates = append(candidates, filepath.Join(bin, l+".run"))
+	}
 	others, _ := filepath.Glob(filepath.Join(bin, "*.run"))
 	var gen []string
 	for _, f := range append(candidates, others...) {

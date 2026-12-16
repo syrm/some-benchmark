@@ -132,9 +132,11 @@ exit "${MOCK_STATUS:-42}"
 
 func TestBench(t *testing.T) {
 	root := repo(t, "demo | 100 | 10 | go\n", map[string]string{
-		"algos/demo/bin/rust.run": "true\n",
-		"algos/demo/bin/go.run":   "true\n",
-		"mocks/hyperfine":         hyperfine,
+		"algos/demo/bin/rust.run":         "true\n",
+		"algos/demo/bin/go.run":           "true\n",
+		"algos/demo/bin/rust-eco.run":     "true\n",
+		"algos/demo/bin/c-eco-single.run": "true\n",
+		"mocks/hyperfine":                 hyperfine,
 	})
 	t.Setenv("PATH", root+"/mocks:"+os.Getenv("PATH"))
 	bin := filepath.Join(root, "algos/demo/bin")
@@ -158,12 +160,13 @@ func TestBench(t *testing.T) {
 	if c := code("bench", "demo"); c != 0 {
 		t.Fatalf("bench: %d", c)
 	}
-	for _, f := range []string{"multi.md", "multi.json", "single.md", "single.json"} {
+	for _, f := range []string{"multi.md", "multi.json", "single.md", "single.json", "eco-multi.json", "eco-single.json"} {
 		if read(t, bin+"/results-"+f) != "partial\n" {
 			t.Errorf("results-%s not written", f)
 		}
 	}
-	if read(t, bin+"/results-multi.size") != "args: 100\n" || read(t, bin+"/results-single.size") != "args: 10\n" {
+	if read(t, bin+"/results-multi.size") != "args: 100\n" || read(t, bin+"/results-single.size") != "args: 10\n" ||
+		read(t, bin+"/results-eco-multi.size") != "args: 100\n" || read(t, bin+"/results-eco-single.size") != "args: 10\n" {
 		t.Error("sizes")
 	}
 	if !strings.Contains(read(t, bin+"/results-multi.env"), "TENOR_VT_STACK_RESERVE=512K\n") {
@@ -245,12 +248,14 @@ func TestBench(t *testing.T) {
 }
 
 func TestCalibrate(t *testing.T) {
-	sizes := "pidigits | 3000 | - | all\nbinarytrees | 19 | 17 | zig-1\n"
+	sizes := "pidigits | 3000 | - | all\nbinarytrees | 19 | 17 | zig-1\nnbody | - | 100000 |\n"
 	root := repo(t, sizes, map[string]string{
-		"algos/pidigits/bin/rust-4.run":    "false\n",
-		"algos/binarytrees/bin/rust-5.run": "true\n",
-		"algos/binarytrees/bin/zig-1.run":  "false\n",
-		"mocks/pidigits":                   "#!/bin/sh\n[ \"$1\" -le 1000 ]\n",
+		"algos/pidigits/bin/rust-4.run":       "false\n",
+		"algos/binarytrees/bin/rust-5.run":    "true\n",
+		"algos/binarytrees/bin/zig-1.run":     "false\n",
+		"mocks/pidigits":                      "#!/bin/sh\n[ \"$1\" -le 1000 ]\n",
+		"algos/nbody/bin/rust-eco-single.run": "./mocks/nbody\n",
+		"mocks/nbody":                         "#!/bin/sh\n[ \"$1\" -le 250000 ]\n",
 	})
 	// A table without any program that runs: the sizes are kept.
 	for _, algo := range []string{"pidigits", "binarytrees"} {
@@ -268,6 +273,13 @@ func TestCalibrate(t *testing.T) {
 	}
 	if !regexp.MustCompile(`(?m)^pidigits +\| 1000 +\| - +\| all +\| -$`).MatchString(read(t, root+"/bench-sizes.txt")) {
 		t.Errorf("sizes:\n%s", read(t, root+"/bench-sizes.txt"))
+	}
+	// Without a single program, the single size is calibrated on the eco-single ones.
+	if c := code("calibrate", "nbody"); c != 0 {
+		t.Fatalf("calibrate nbody: %d", c)
+	}
+	if !regexp.MustCompile(`(?m)^nbody +\| - +\| 250000 +\| +\| -$`).MatchString(read(t, root+"/bench-sizes.txt")) {
+		t.Errorf("eco-single sizes:\n%s", read(t, root+"/bench-sizes.txt"))
 	}
 }
 

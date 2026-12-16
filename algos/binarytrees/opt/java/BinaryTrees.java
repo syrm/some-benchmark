@@ -1,22 +1,28 @@
-// binary-trees, optimized table (see algos/OPT.md): the single-thread algorithm, with the trees
-// of every depth cut into chunks run by a fixed pool of BENCH_CPU threads (ExecutorService,
-// dynamic chunks). Java has no arena: each node stays a Java object (default garbage collector).
+// binarytrees, opt table (SPEC.md §5.4): the single's algorithm and trees (one Java object per node,
+// new Node(), the node before its children, each tree dropped as soon as it is checked), with
+// family 1 only: T standard threads (java.lang.Thread) take tasks one by one from an atomic counter
+// (AtomicInteger). The tasks are the stretch tree, the long-lived tree (made and checked, then kept
+// until the end of main), then blocks of about it / 8T trees of every depth, deepest first. Unlike
+// the multi, no depth waits for the slowest thread of the one before, and the two big trees do not
+// run alone on the main thread. T = BENCH_CPU, else the number of logical processors. No arena:
+// Java's standard library has none (§5.4, family 7).
+
+import java.lang.ref.Reference;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
-import java.util.concurrent.Future;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLongArray;
 
 public final class BinaryTrees {
     static final class Node {
         Node left, right;
     }
 
-    static Node bottomUp(int depth) {
+    static Node make(int d) {
         Node n = new Node();
-        if (depth > 0) {
-            n.left = bottomUp(depth - 1);
-            n.right = bottomUp(depth - 1);
+        if (d > 0) {
+            n.left = make(d - 1);
+            n.right = make(d - 1);
         }
         return n;
     }
@@ -30,45 +36,64 @@ public final class BinaryTrees {
             int t = Integer.parseInt(System.getenv("BENCH_CPU"));
             if (t > 0) return t;
         } catch (NumberFormatException e) {
+            // unset or not a number: the number of processors
         }
         return Runtime.getRuntime().availableProcessors();
     }
 
-    public static void main(String[] args) throws Exception {
+    public static void main(String[] args) throws InterruptedException {
         int n = args.length > 0 ? Integer.parseInt(args[0]) : 21;
         int nt = threads();
         int minDepth = 4;
         int maxDepth = Math.max(minDepth + 2, n);
         int stretch = maxDepth + 1;
-        StringBuilder out = new StringBuilder();
-        out.append("stretch tree of depth ").append(stretch).append("\t check: ").append(check(bottomUp(stretch))).append('\n');
-        Node longLived = bottomUp(maxDepth);
-        int nd = (maxDepth - minDepth) / 2 + 1;
-        ExecutorService pool = Executors.newFixedThreadPool(nt);
-        List<List<Future<Long>>> parts = new ArrayList<>();
-        for (int k = 0; k < nd; k++) {
-            int depth = minDepth + 2 * k;
-            long it = 1L << (maxDepth - depth + minDepth);
-            long cs = Math.max(1, it / (8L * nt));
-            List<Future<Long>> fs = new ArrayList<>();
-            for (long done = 0; done < it; done += cs) {
-                long count = Math.min(cs, it - done);
-                fs.add(pool.submit(() -> {
+        int depths = (maxDepth - minDepth) / 2 + 1;
+
+        long[] bigChecks = new long[2]; // the stretch tree's check, the long-lived tree's check
+        Node[] longLived = new Node[1];
+        AtomicLongArray checks = new AtomicLongArray(depths); // checks[k]: the trees of depth minDepth + 2k
+        List<Runnable> tasks = new ArrayList<>();
+        tasks.add(() -> bigChecks[0] = check(make(stretch)));
+        tasks.add(() -> {
+            longLived[0] = make(maxDepth);
+            bigChecks[1] = check(longLived[0]);
+        });
+        for (int k = depths - 1; k >= 0; k--) {
+            int d = minDepth + 2 * k, slot = k;
+            long it = 1L << (maxDepth - d + minDepth);
+            long block = Math.max(1, it / (8L * nt));
+            for (long done = 0; done < it; done += block) {
+                long count = Math.min(block, it - done);
+                tasks.add(() -> {
                     long c = 0;
-                    for (long i = 0; i < count; i++) c += check(bottomUp(depth));
-                    return c;
-                }));
+                    for (long i = 0; i < count; i++) {
+                        c += check(make(d));
+                    }
+                    checks.addAndGet(slot, c);
+                });
             }
-            parts.add(fs);
         }
-        for (int k = 0; k < nd; k++) {
+
+        AtomicInteger next = new AtomicInteger();
+        Thread[] workers = new Thread[nt];
+        for (int t = 0; t < nt; t++) {
+            workers[t] = new Thread(() -> {
+                for (int i = next.getAndIncrement(); i < tasks.size(); i = next.getAndIncrement()) {
+                    tasks.get(i).run();
+                }
+            });
+            workers[t].start();
+        }
+        for (Thread w : workers) {
+            w.join();
+        }
+
+        System.out.print("stretch tree of depth " + stretch + "\t check: " + bigChecks[0] + "\n");
+        for (int k = 0; k < depths; k++) {
             int d = minDepth + 2 * k;
-            long c = 0;
-            for (Future<Long> f : parts.get(k)) c += f.get();
-            out.append(1L << (maxDepth - d + minDepth)).append("\t trees of depth ").append(d).append("\t check: ").append(c).append('\n');
+            System.out.print((1L << (maxDepth - d + minDepth)) + "\t trees of depth " + d + "\t check: " + checks.get(k) + "\n");
         }
-        pool.shutdown();
-        out.append("long lived tree of depth ").append(maxDepth).append("\t check: ").append(check(longLived)).append('\n');
-        System.out.print(out);
+        System.out.print("long lived tree of depth " + maxDepth + "\t check: " + bigChecks[1] + "\n");
+        Reference.reachabilityFence(longLived);
     }
 }

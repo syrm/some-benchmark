@@ -188,13 +188,16 @@ func taggedReports(root string) []Tagged {
 	return out
 }
 
-// tableKeys returns the tables of report data in the order of the page: multi, single, opt, others.
+// tableKeys returns the tables of report data in the order of the page (tableNames), then the others.
 func tableKeys(tables map[string]any) []string {
 	var keys []string
 	for k := range tables {
 		keys = append(keys, k)
 	}
-	rank := map[string]int{"multi": 0, "single": 1, "opt": 2}
+	rank := map[string]int{}
+	for i, t := range tableNames {
+		rank[t] = i
+	}
 	sort.Slice(keys, func(i, j int) bool {
 		ri, iok := rank[keys[i]]
 		rj, jok := rank[keys[j]]

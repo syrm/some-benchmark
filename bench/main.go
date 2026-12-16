@@ -24,10 +24,12 @@ const usage = `Builds and benchmarks the programs of algos/.
                                 itself before measuring
   bench check-size ALGO SIZE EXPECTED
                                 run each one on SIZE and compare its output to the file EXPECTED
-  bench bench ALGO [SIZE]       hyperfine over every program built for ALGO, in up to three
+  bench bench ALGO [SIZE]       hyperfine over every program built for ALGO, in up to five
                                 tables: the multithreaded ones on the multi-thread size, the
                                 single-threaded ones on a smaller size, the optimized ones on their
-                                own size (bench-sizes.txt; SIZE: size of the multi-thread table)
+                                own size (bench-sizes.txt; SIZE: size of the multi-thread table),
+                                then the écosystème ones (eco-multi on the multi-thread size,
+                                eco-single on the single-thread one)
   bench versions                versions of the compilers, runtimes and libraries in use (bench
                                 records them with each result, in ALGO/bin/results-*.toolchains)
   bench verify [ALGO...]        run every program once on each benchmark size and compare its
@@ -45,13 +47,14 @@ it (without arguments); check, bench, verify, calibrate and foreign only read th
 Environment: LANGS (languages to keep, e.g. 'tenor c rust'), FILTER (regular expression on labels,
 e.g. '^(tenor|rust-7)$'), HYPERFINE_OPTS (default '--runs 5'), JAVA_OPTS, TENORC (default
 tenorc), BENCH_CPU (threads of every program, see below), BENCH_PIN (0: no pinning), TABLE
-(multi, single or opt: only that table), ARGS_SINGLE (size of the single-thread table), ARGS_OPT
+(multi, single, opt, eco-multi or eco-single: only that table), ARGS_SINGLE (size of the
+single-thread and eco-single tables), ARGS_OPT
 (size of the optimized table), MAX_TIME (seconds, default 10: slower programs are left out of a
 table), CALIBRATE_MS (default 1000: wall time calibrate aims at for the fastest program of a
 table), BENCH_EXPECTED (a file: the output every program of bench must print),
 FORCE (1: build every program and measure every table again, even those up to date: by default a
 program is built again only when its files, its toolchain or the build rules change, and a table is
-measured again only when one of its programs, its size or the settings change), SMOKE (1: the fastest bench, hyperfine runs each program once without warmup; same results files
+measured again only when one of its programs, its size, the settings or the machine change), SMOKE (1: the fastest bench, hyperfine runs each program once without warmup; same results files
 and report, a trend rather than a precise measurement),
 TENOR_VT_STACK_RESERVE (default 512K: stack reserve of each Tenor virtual thread, part of the
 measured configuration like GOMAXPROCS; 1M for the runtime's default).
@@ -60,7 +63,7 @@ BENCH_CPU=N: every multithreaded program reads BENCH_CPU in place of its process
 runtimes get the same number (OMP_NUM_THREADS, RAYON_NUM_THREADS, GOMAXPROCS, TOKIO_WORKER_THREADS,
 DOTNET_PROCESSOR_COUNT, -XX:ActiveProcessorCount), and the programs run pinned to N physical cores
 (one logical CPU per core, core 0 left to the system when possible; Linux, taskset). Results then
-go to ALGO/bin/results-{multi,single,opt}-cpuN.{md,json}.
+go to ALGO/bin/results-{multi,single,opt,eco-multi,eco-single}-cpuN.{md,json}.
 `
 
 // exitError ends bench with an exit status, after its message (none when empty).

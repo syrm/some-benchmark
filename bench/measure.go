@@ -3,12 +3,12 @@ package main
 import (
 	"bufio"
 	"crypto/sha256"
-	_ "embed"
 	"encoding/hex"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 
 	"somebenchmark/bench/internal/proc"
@@ -16,8 +16,9 @@ import (
 )
 
 // bench measures the programs of an algorithm with hyperfine, table by table: multi (on size, or
-// the size of bench-sizes.txt), single (ARGS_SINGLE) and opt (ARGS_OPT); or one table "all" of
-// every program but the optimized ones.
+// the size of bench-sizes.txt), single (ARGS_SINGLE) and opt (ARGS_OPT), or one table "all" of
+// every langage pur program but the optimized ones; then the écosystème tables, eco-multi on the
+// size of multi (or "all") and eco-single on the size of single.
 func (c *config) bench(name, size string) error {
 	s, err := c.open(name)
 	if err != nil {
@@ -37,7 +38,10 @@ func (c *config) bench(name, size string) error {
 	} else {
 		tables = append(tables, [2]string{"multi", or(size, s.sizes.Multi)}, [2]string{"single", or(s.argsSingle, s.sizes.Single)})
 	}
-	tables = append(tables, [2]string{"opt", or(s.argsOpt, s.sizes.Opt)})
+	tables = append(tables, [2]string{"opt", or(s.argsOpt, s.sizes.Opt)}, [2]string{"eco-multi", or(size, s.sizes.Multi)})
+	if s.sizes.SingleList != "all" {
+		tables = append(tables, [2]string{"eco-single", or(s.argsSingle, s.sizes.Single)})
+	}
 	measured := false
 	for _, t := range tables {
 		table, size := t[0], t[1]
@@ -172,8 +176,15 @@ func (s *session) runEnv() string {
 	return b.String()
 }
 
-// cpuModel is the model name of the processor (Linux), or nothing.
+// cpuModel is the model name of the processor (Linux, macOS), or nothing.
 func cpuModel() string {
+	if runtime.GOOS == "darwin" {
+		out, err := exec.Command("sysctl", "-n", "machdep.cpu.brand_string").Output()
+		if err != nil {
+			return ""
+		}
+		return strings.TrimSpace(string(out)) + "\n"
+	}
 	f, err := os.Open("/proc/cpuinfo")
 	if err != nil {
 		return ""
@@ -200,18 +211,26 @@ func (s *session) resultsBase(table string) string {
 	return filepath.Join(s.algo.Bin, res)
 }
 
-// The rules of the measurements: a change to them measures every table again.
-var (
-	//go:embed measure.go
-	measureSource []byte
-	//go:embed session.go
-	sessionSource []byte
-)
+// measureRules is the version of the measurement rules of bench (how a program is admitted, run,
+// timed and checked): increase it with a change that alters the results of a table, and every
+// table is measured again. A change of messages, report or code layout leaves it alone.
+const measureRules = 1
+
+// machine describes the computer: a table measured on another one, or before a change of its
+// system, is measured again (SPEC §9.1).
+func machine() string {
+	host, _ := os.Hostname()
+	if runtime.GOOS == "darwin" { // the host name of macOS follows the network, this one does not
+		host = output("scutil", "--get", "LocalHostName")
+	}
+	return fmt.Sprintf("host %s\nsystem %s\ncpu %s\n", strings.TrimSpace(host),
+		strings.TrimSpace(output("uname", "-srm")), strings.TrimSpace(cpuModel()))
+}
 
 // tableFingerprint is the SHA-256 of what the results of a table depend on: each program (label,
 // command line, build fingerprint LABEL.fp), the workload and its reference output, the settings
-// of the run (CPUs, environment, MAX_TIME, hyperfine options, SMOKE), hyperfine's version and the
-// measurement rules of bench.
+// of the run (CPUs, environment, MAX_TIME, hyperfine options, SMOKE), hyperfine's version, the
+// version of the measurement rules (measureRules) and the machine.
 func (s *session) tableFingerprint(table string, w workload) (string, error) {
 	runs, err := s.runs(table)
 	if err != nil {
@@ -228,7 +247,6 @@ func (s *session) tableFingerprint(table string, w workload) (string, error) {
 	}
 	fmt.Fprintf(h, "workload %q %q %q\nreference %s\nprefix %q\nenv %s\nhyperfine %q %s\nsmoke %v\n",
 		w.args, w.input, w.desc, ref, s.prefix, s.runEnv(), s.hyperfine, toolchainLines()["hyperfine"], s.smoke)
-	h.Write(measureSource)
-	h.Write(sessionSource)
+	fmt.Fprintf(h, "rules %d\n%s", measureRules, machine())
 	return hex.EncodeToString(h.Sum(nil)), nil
 }

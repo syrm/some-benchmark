@@ -1,7 +1,11 @@
-// fannkuch-redux, optimized table (see algos/OPT.md): the algorithm of the multi-thread table,
-// the n! permutations, in the counting order of the single-thread program, cut into 16 blocks of
-// indices per thread, taken by BENCH_CPU std::threads (thread::scope) from an atomic counter
-// (dynamic chunks); each block rebuilds the generator state at its start (factorial number system).
+// fannkuch-redux, opt table (SPEC.md §5.4, annex A.3): the single's algorithm and arrays (each
+// permutation copied into perm and flipped element by element), with family 1 only, a dynamic split:
+// the n! permutations, numbered in the single's counting order, are cut into 256 blocks of
+// contiguous indices per thread, which T = BENCH_CPU std threads (thread::scope) take one after the
+// other from an atomic counter, so that a thread done early takes the blocks left. Each block
+// rebuilds the generator state at its first index (factorial number system), as the multi does;
+// the sign of a permutation's flips in the checksum follows its global index, and the integer sums
+// make the output independent of the split.
 
 use std::sync::atomic::{AtomicI64, Ordering};
 use std::thread;
@@ -39,8 +43,7 @@ fn block(n: usize, first: i64, last: i64) -> (i64, i32) {
         let mut flips = 0;
         let mut k = perm[0] as usize;
         while k != 0 {
-            let k2 = (k + 1) >> 1;
-            for i in 0..k2 {
+            for i in 0..(k + 1) / 2 {
                 perm.swap(i, k - i);
             }
             flips += 1;
@@ -80,7 +83,9 @@ fn main() {
     let n: usize = std::env::args().nth(1).and_then(|s| s.parse().ok()).unwrap_or(11);
     let nt = threads();
     let total: i64 = (1..=n as i64).product();
-    let blocks = nt * 16;
+    // 256 blocks per thread: the threads end within one block (1/256 of a share) of each other,
+    // and rebuilding the state at a block start costs only a few hundred moves.
+    let blocks = nt * 256;
     let next = AtomicI64::new(0);
     let (checksum, max_flips) = thread::scope(|scope| {
         let running: Vec<_> = (0..nt)

@@ -23,7 +23,7 @@ type config struct {
 	tenorc      string
 	javaOpts    []string
 	hyperfine   []string
-	table       string // multi, single or opt: only that table; empty: every one
+	table       string // multi, single, opt, eco-multi or eco-single: only that table; empty: every one
 	argsSingle  string
 	argsOpt     string
 	maxTime     string // seconds, as given

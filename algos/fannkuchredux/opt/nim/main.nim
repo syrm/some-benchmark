@@ -1,102 +1,103 @@
-# fannkuch-redux, optimized table (see algos/OPT.md): the algorithm of the multi-thread table, the
-# n! permutations, in the counting order of the single-thread program, cut into 16 blocks of
-# indices per thread, taken by BENCH_CPU threads (std/typedthreads) from an atomic counter
-# (dynamic chunks); each block rebuilds the generator state at its start (factorial number system).
+# fannkuch-redux, opt table (SPEC.md §5.4, annex A.3): the single's algorithm and arrays (each
+# permutation copied into perm and flipped element by element), with family 1 only, a dynamic split:
+# the n! permutations, numbered in the single's counting order, are cut into 256 blocks of
+# contiguous indices per thread, which T = BENCH_CPU threads (std/typedthreads) take one after the
+# other from an atomic counter (std/atomics), so that a thread done early takes the blocks left.
+# Each block rebuilds the generator state at its first index (factorial number system), as the
+# multi does; the sign of a permutation's flips in the checksum follows its global index, and the
+# integer sums make the output independent of the split.
 
 import std/[atomics, cpuinfo, os, strutils, typedthreads]
 
-type Job = object
-  n: int
-  first, last: int64
-  checksum: ptr int64
-  maxFlips: ptr int32
+type
+  Totals = object
+    checksum: int64
+    maxFlips: int32
+  Worker = object
+    n: int
+    total, blocks: int64
+    next: ptr Atomic[int64]
+    res: Totals
 
-proc blockRun(job: Job) {.thread.} =
-  let n = job.n
-  var checksum = 0'i64
-  var maxFlips = 0'i32
-  if job.first < job.last:
-    var perm, perm1, count: array[16, int32]
-    for i in 0 ..< n: perm1[i] = int32(i)
-    var idx = job.first
-    var f = 1'i64
-    for i in 1 ..< n: f *= i
-    for i in countdown(n - 1, 1):
-      let d = idx div f
-      idx = idx mod f
-      count[i] = int32(i + 1) - int32(d)
-      for _ in 0 ..< d:
-        let p0 = perm1[0]
-        for j in 0 ..< i: perm1[j] = perm1[j + 1]
-        perm1[i] = p0
-      f = f div i
-    var r = 1
-    var p = job.first
+proc bloc(n: int; first, last: int64): Totals =
+  ## bloc(first, last) of the annex (multi table): the permutations of indices first .. last-1.
+  if first >= last: return
+  var perm, perm1, count: array[16, int32]
+  for i in 0 ..< n: perm1[i] = int32(i)
+  var idx = first
+  var f = 1'i64
+  for i in 1 ..< n: f *= int64(i)
+  for i in countdown(n - 1, 1):
+    let d = int(idx div f)
+    idx = idx mod f
+    count[i] = int32(i + 1 - d)
+    for _ in 1 .. d:
+      let p0 = perm1[0]
+      for j in 0 ..< i: perm1[j] = perm1[j + 1]
+      perm1[i] = p0
+    f = f div int64(i)
+  var r = 1
+  var p = first
+  while true:
+    for i in 0 ..< n: perm[i] = perm1[i]
+    var flips = 0'i32
+    var k = int(perm[0])
+    while k != 0:
+      for i in 0 ..< (k + 1) div 2:
+        swap(perm[i], perm[k - i])
+      inc flips
+      k = int(perm[0])
+    result.maxFlips = max(result.maxFlips, flips)
+    result.checksum += (if p mod 2 == 0: int64(flips) else: -int64(flips))
+    if p + 1 == last: return
     while true:
-      for i in 0 ..< n: perm[i] = perm1[i]
-      var flips = 0'i32
-      var k = perm[0]
-      while k != 0:
-        let k2 = (k + 1) shr 1
-        for i in 0'i32 ..< k2:
-          swap(perm[i], perm[k - i])
-        inc flips
-        k = perm[0]
-      if flips > maxFlips: maxFlips = flips
-      checksum += (if p mod 2 == 0: int64(flips) else: -int64(flips))
-      if p + 1 == job.last: break
-      while true:
-        let p0 = perm1[0]
-        for i in 0 ..< r: perm1[i] = perm1[i + 1]
-        perm1[r] = p0
-        dec count[r]
-        if count[r] > 0: break
-        inc r
-      while r != 1:
-        count[r - 1] = int32(r)
-        dec r
-      inc p
-  job.checksum[] = checksum
-  job.maxFlips[] = maxFlips
+      let p0 = perm1[0]
+      for i in 0 ..< r: perm1[i] = perm1[i + 1]
+      perm1[r] = p0
+      dec count[r]
+      if count[r] > 0: break
+      inc r
+    while r != 1:
+      count[r - 1] = int32(r)
+      dec r
+    inc p
 
-type Worker = object
-  n: int
-  total, blocks: int64
-  next: ptr Atomic[int64]
-  checksums: ptr seq[int64]
-  flips: ptr seq[int32]
-
-proc work(w: Worker) {.thread.} =
+proc work(w: ptr Worker) {.thread.} =
   while true:
     let b = w.next[].fetchAdd(1, moRelaxed)
-    if b >= w.blocks: break
-    blockRun(Job(n: w.n, first: w.total * b div w.blocks, last: w.total * (b + 1) div w.blocks,
-      checksum: addr w.checksums[][b], maxFlips: addr w.flips[][b]))
+    if b >= w.blocks: return
+    let totals = bloc(w.n, w.total * b div w.blocks, w.total * (b + 1) div w.blocks)
+    w.res.checksum += totals.checksum
+    w.res.maxFlips = max(w.res.maxFlips, totals.maxFlips)
 
-proc threads(): int =
-  result = try: parseInt(getEnv("BENCH_CPU")) except ValueError: 0
-  if result <= 0: result = countProcessors()
+proc threadCount(): int =
+  ## T of the annex: BENCH_CPU when it holds a positive integer, else the logical processors.
+  try:
+    result = parseInt(getEnv("BENCH_CPU"))
+  except ValueError:
+    result = 0
+  if result <= 0: result = max(1, countProcessors())
 
 proc main() =
   let n = if paramCount() > 0: parseInt(paramStr(1)) else: 11
-  let nt = threads()
+  let nt = threadCount()
   var total = 1'i64
-  for i in 2 .. n: total *= i
-  let blocks = int64(nt * 16)
-  var checksums = newSeq[int64](blocks)
-  var flips = newSeq[int32](blocks)
+  for i in 2 .. n: total *= int64(i)
+  # 256 blocks per thread: the threads end within one block (1/256 of a share) of each other, and
+  # rebuilding the state at a block start costs only a few hundred moves.
+  let blocks = 256 * int64(nt)
   var next: Atomic[int64]
-  next.store(0)
-  var running = newSeq[Thread[Worker]](nt)
+  var workers = newSeq[Worker](nt)
+  var running = newSeq[Thread[ptr Worker]](nt)
   for t in 0 ..< nt:
-    createThread(running[t], work, Worker(n: n, total: total, blocks: blocks, next: addr next,
-      checksums: addr checksums, flips: addr flips))
+    workers[t] = Worker(n: n, total: total, blocks: blocks, next: addr next)
+    createThread(running[t], work, addr workers[t])
   joinThreads(running)
   var checksum = 0'i64
   var maxFlips = 0'i32
-  for b in 0 ..< blocks:
-    checksum += checksums[b]
-    maxFlips = max(maxFlips, flips[b])
+  for w in workers:
+    checksum += w.res.checksum
+    maxFlips = max(maxFlips, w.res.maxFlips)
   stdout.write($checksum & "\nPfannkuchen(" & $n & ") = " & $maxFlips & "\n")
 
 main()

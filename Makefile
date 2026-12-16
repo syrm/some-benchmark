@@ -11,10 +11,12 @@
 #                                   and build the nix-shell environment (ALL=1: every toolchain)
 #   make verify [ALGO=fasta]        run each program once on every benchmark size and compare its
 #                                   output with ALGO/expected-sha256.txt (bench does it too)
-#   make bench ALGO=fasta           hyperfine over all implementations, in three tables: the
+#   make bench ALGO=fasta           hyperfine over all implementations, in up to five tables: the
 #                                   programs of ALGO/multi/, those of ALGO/single/ on a smaller
-#                                   size, then those of ALGO/opt/ (sizes in bench-sizes.txt);
-#                                   implementations slower than MAX_TIME (10 s) are left out
+#                                   size, those of ALGO/opt/, then ALGO/eco-multi/ on the multi
+#                                   size and ALGO/eco-single/ on the single one (sizes in
+#                                   bench-sizes.txt); implementations slower than MAX_TIME (10 s)
+#                                   are left out
 #   make bench-all ALGO=fasta       make bench, then make foreign (share of libraries of other
 #                                   languages, perf) on the same algorithm and tables (TABLE)
 #   make bench-all                  the whole run: build in parallel (JOBS, default: all
@@ -27,24 +29,25 @@
 #                                   speeds and a check of the report, not a precise measurement
 #   make bench-native ALGO=fasta    same, compiled languages only: $(NATIVE_LANGS)
 #   make bench ALGO=fasta LANGS='tenor rust' ARGS=10000000 ARGS_SINGLE=1000000 TABLE=multi
-#                                   ARGS: size of the multi-thread table (knucleotide/regexredux/
-#                                   revcomp: size of the fasta input), ARGS_SINGLE: of the single one
+#                                   ARGS: size of the multi-thread and eco-multi tables (knucleotide/
+#                                   regexredux/revcomp: size of the fasta input), ARGS_SINGLE: of the
+#                                   single and eco-single ones
 #   make bench ALGO=fasta BENCH_CPU=4   every program on 4 threads, pinned to 4 physical cores
 #                                   (default 8; BENCH_CPU= for no limit, all processors)
 #                                   (BENCH_PIN=0: no pinning); results in bin/results-multi-cpu4.md
-#   make calibrate [ALGO=fasta]     recompute the sizes of bench-sizes.txt on this machine (the optimized table takes the size of the multi-thread one, or of the single-thread one without a multi table)
+#   make calibrate [ALGO=fasta]     recompute the sizes of bench-sizes.txt on this machine (the optimized table takes the size of the multi-thread one, or of the single-thread one without a multi table; the eco tables reuse the multi and single sizes)
 #   make check-size ALGO=fasta SIZE=25000000 EXPECTED=out.txt
 #                                   compare each output on SIZE with the file EXPECTED
 #   make clean                      remove the algos/*/bin/ directories and bench/bin/
 #
 # Options: LANGS (languages: tenor c rust zig nim go java csharp), FILTER (regex on
 # labels, e.g. '^(tenor|rust-7)$'), HYPERFINE_OPTS (e.g. '--runs 20'), JAVA_OPTS, TABLE
-# (multi, single or opt), ARGS_SINGLE, ARGS_OPT (size of the optimized table), MAX_TIME (seconds), CALIBRATE_MS (calibrate target, default 1000),
+# (multi, single, opt, eco-multi or eco-single), ARGS_SINGLE, ARGS_OPT (size of the optimized table), MAX_TIME (seconds), CALIBRATE_MS (calibrate target, default 1000),
 # HYPERFINE_OPTS default '--runs 5'.
 
 SHELL := $(shell command -v bash)
-# The algorithms: the directories of algos/ with a single/, multi/ or opt/ table.
-ALGOS := $(sort $(foreach d,$(wildcard algos/*/single algos/*/multi algos/*/opt),$(notdir $(patsubst %/,%,$(dir $(d))))))
+# The algorithms: the directories of algos/ with a single/, multi/, opt/, eco-single/ or eco-multi/ table.
+ALGOS := $(sort $(foreach d,$(wildcard $(addprefix algos/*/,single multi opt eco-single eco-multi)),$(notdir $(patsubst %/,%,$(dir $(d))))))
 # The program that builds, checks and measures (bench/), compiled once.
 BENCH := bench/bin/bench
 ALGO  ?=

@@ -47,7 +47,9 @@ func TestOptionsAndSummary(t *testing.T) {
 
 func TestSourcePaths(t *testing.T) {
 	files := []string{"algos/fasta/single/c/main.c", "algos/fasta/multi/rust/src/main.rs", "algos/fasta/multi/rust/Cargo.toml",
-		"algos/fasta/opt/tenor/Fasta.tenor", "algos/fasta/opt/tenor/Symbol.tenor", "algos/fasta/multi/tenor-x/A.tenor"}
+		"algos/fasta/opt/tenor/Fasta.tenor", "algos/fasta/opt/tenor/Symbol.tenor", "algos/fasta/multi/tenor-x/A.tenor",
+		"algos/fasta/eco-single/go/main.go", "algos/fasta/eco-multi/rust-x/src/main.rs", "algos/fasta/eco-multi/rust-x/Cargo.toml",
+		"algos/fasta/eco-single/c/json-c/main.c", "algos/fasta/eco-single/c/.DS_Store", "algos/fasta/eco-multi/c/libuv/main.c"}
 	content := func(p string) string {
 		if strings.HasSuffix(p, "Fasta.tenor") {
 			return "public static void main(String[] a) {}"
@@ -56,7 +58,9 @@ func TestSourcePaths(t *testing.T) {
 	}
 	got := sourcePaths("fasta", files, content)
 	want := map[string]Source{"c-single": {"algos/fasta/single/c/main.c", false}, "rust": {"algos/fasta/multi/rust/src/main.rs", false},
-		"tenor-opt": {"algos/fasta/opt/tenor/Fasta.tenor", false}, "tenor-x": {"algos/fasta/multi/tenor-x/A.tenor", false}}
+		"tenor-opt": {"algos/fasta/opt/tenor/Fasta.tenor", false}, "tenor-x": {"algos/fasta/multi/tenor-x/A.tenor", false},
+		"go-eco-single": {"algos/fasta/eco-single/go/main.go", false}, "rust-x-eco": {"algos/fasta/eco-multi/rust-x/src/main.rs", false},
+		"c-json-c-eco-single": {"algos/fasta/eco-single/c/json-c/main.c", false}, "c-libuv-eco": {"algos/fasta/eco-multi/c/libuv/main.c", false}}
 	if len(got) != len(want) {
 		t.Fatalf("%v", got)
 	}
@@ -64,5 +68,28 @@ func TestSourcePaths(t *testing.T) {
 		if got[k] != v {
 			t.Errorf("%s: %v, want %v", k, got[k], v)
 		}
+	}
+}
+
+// The écosystème results go to their own tables, never into the langage pur ones.
+func TestEcoTables(t *testing.T) {
+	root := t.TempDir()
+	bin := filepath.Join(root, "algos/zstd/bin")
+	os.MkdirAll(bin, 0o755)
+	for table, label := range map[string]string{"eco-single": "c-eco-single", "eco-multi": "c-eco"} {
+		os.WriteFile(filepath.Join(bin, "results-"+table+"-cpu8.json"),
+			[]byte(`{"results":[{"name":"`+label+`","measurements":[{"exit_code":0}]}]}`), 0o644)
+	}
+	d, err := Build(root, "8")
+	if err != nil {
+		t.Fatal(err)
+	}
+	tb := d.Tables
+	if len(tb.Multi)+len(tb.Single)+len(tb.Opt) != 0 || len(tb.EcoSingle) != 1 || len(tb.EcoMulti) != 1 ||
+		tb.EcoSingle[0].Programs[0].Name != "c-eco-single" || tb.EcoMulti[0].Programs[0].Lang != "c" {
+		t.Fatalf("%+v", tb)
+	}
+	if k := tableKeys(map[string]any{"eco-single": 0, "opt": 0, "eco-multi": 0, "multi": 0}); !slices.Equal(k, []string{"multi", "opt", "eco-multi", "eco-single"}) {
+		t.Errorf("order %v", k)
 	}
 }

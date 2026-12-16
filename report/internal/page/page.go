@@ -26,19 +26,25 @@ const Version = "1.7"
 var Langs = [][2]string{{"tenor", "Tenor"}, {"c", "C"}, {"rust", "Rust"}, {"zig", "Zig"}, {"nim", "Nim"},
 	{"go", "Go"}, {"java", "Java"}, {"csharp", "C#"}}
 
+// tableNames are the tables, in the order of the page: langage pur, then écosystème.
+var tableNames = []string{"multi", "single", "opt", "eco-multi", "eco-single"}
+
 // Order is the order of the rows of every table (and of the tagged versions): first the algorithms
-// of all three tables, so that a row holds the same algorithm from one tab to the other, then those
+// of all three langage pur tables, so that a row holds the same algorithm from one tab to the other, then those
 // of the single and optimized tables only, then those of the multi-thread table only.
 var Order = []string{"fannkuchredux", "mandelbrot", "fasta", "knucleotide", "revcomp", "binarytrees", "regexredux",
 	"spectralnorm",
 	"nbody", "pidigits", "bignums", "jsonparse", "jsonserialize", "zstd",
 	"threadring", "virtualthreads"}
 
-// Tables are the rows of the three tables.
+// Tables are the rows of the five tables: multi, single and opt make the "langage pur" category,
+// eco-multi and eco-single the "écosystème" one. Each table is ranked and scored on its own.
 type Tables struct {
-	Multi  []*Row `json:"multi"`
-	Single []*Row `json:"single"`
-	Opt    []*Row `json:"opt,omitempty"`
+	Multi     []*Row `json:"multi"`
+	Single    []*Row `json:"single"`
+	Opt       []*Row `json:"opt,omitempty"`
+	EcoMulti  []*Row `json:"eco-multi,omitempty"`
+	EcoSingle []*Row `json:"eco-single,omitempty"`
 }
 
 // Data is the payload of the page (script#data), read by template.html.
@@ -64,22 +70,23 @@ func Build(root, cpu string) (*Data, error) {
 	if cpu != "" {
 		suffix = "-cpu" + cpu
 	}
-	multi, t1, err := tableRows(root, "multi", suffix)
-	if err != nil {
-		return nil, err
+	byTable := map[string][]*Row{}
+	var all []*Row
+	var newest time.Time
+	for _, table := range tableNames {
+		rows, t, err := tableRows(root, table, suffix)
+		if err != nil {
+			return nil, err
+		}
+		byTable[table] = rows
+		all = append(all, rows...)
+		if t.After(newest) {
+			newest = t
+		}
 	}
-	single, t2, err := tableRows(root, "single", suffix)
-	if err != nil {
-		return nil, err
-	}
-	opt, t3, err := tableRows(root, "opt", suffix)
-	if err != nil {
-		return nil, err
-	}
-	if len(multi) == 0 && len(single) == 0 {
+	if len(all) == 0 {
 		return nil, errors.New("no results" + suffix + ".json found: run make bench first")
 	}
-	all := slices.Concat(multi, single, opt)
 	models := map[string]bool{}
 	for _, r := range all {
 		models[r.Model] = true
@@ -93,18 +100,13 @@ func Build(root, cpu string) (*Data, error) {
 	if model == "" {
 		model = "modèle CPU non renseigné"
 	}
-	newest := t1
-	for _, t := range []time.Time{t2, t3} {
-		if t.After(newest) {
-			newest = t
-		}
-	}
 	// MAX_TIME of the benches, recorded in .env (results without it were made with the old default, 60 s).
 	maxTime := 0.0
 	for _, r := range all {
 		v, _ := r.Env.Get("MAX_TIME")
 		t := 60.0
 		if v != "" {
+			var err error
 			if t, err = strconv.ParseFloat(v, 64); err != nil {
 				return nil, err
 			}
@@ -112,14 +114,15 @@ func Build(root, cpu string) (*Data, error) {
 		maxTime = max(maxTime, t)
 	}
 	d := &Data{Version: Version, CPU: cpu, Model: model, Date: newest.Local().Format("2006-01-02"),
-		MaxTime: maxTime, Langs: Langs, Toolchains: toolchains(all), Tables: Tables{Multi: multi, Single: single, Opt: opt}}
+		MaxTime: maxTime, Langs: Langs, Toolchains: toolchains(all), Tables: Tables{Multi: byTable["multi"], Single: byTable["single"], Opt: byTable["opt"],
+			EcoMulti: byTable["eco-multi"], EcoSingle: byTable["eco-single"]}}
 
 	// Notes of the programs that use a library outside their standard library (package libs), the
 	// programs report-exclude.txt leaves out of the ranking (shown in the details only, with the
 	// reason), and the share of the CPU time spent in libraries of other languages (make foreign).
 	algos := filepath.Join(root, "algos")
 	excluded := programTexts(filepath.Join(root, "report-exclude.txt"))
-	for table, rows := range map[string][]*Row{"multi": multi, "single": single, "opt": opt} {
+	for table, rows := range byTable {
 		for _, r := range rows {
 			shares := foreignShares(algos, r.Algo)
 			for _, p := range r.Programs {

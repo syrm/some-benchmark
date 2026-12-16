@@ -4,8 +4,11 @@
 // Layout of an algorithm: ALGO/single/LANG holds the program of the single-thread table in each
 // language (label LANG-single), ALGO/multi/LABEL every other program (label = directory name,
 // language = its first word: multi/rust-7 is rust-7, multi/tenor-threads is tenor), and
-// ALGO/opt/LANG the program of the optimized table (label LANG-opt). One directory per program,
-// with its optional build files: build (C), libs (Zig), nimflags, require (Go), packages (C#),
+// ALGO/opt/LANG the program of the optimized table (label LANG-opt): the "langage pur" category.
+// The "écosystème" category has ALGO/eco-single/LANG (label LANG-eco-single) and
+// ALGO/eco-multi/LABEL (label LABEL-eco: eco-multi/rust is rust-eco). A cell with several
+// libraries has a subfolder per library instead (eco-single/java/jackson is java-jackson-eco-single).
+// One directory per program, with its optional build files: build (C), libs (Zig), nimflags, require (Go), packages (C#),
 // maven (Java).
 package suite
 
@@ -39,12 +42,15 @@ func Root(dir string) (string, error) {
 	}
 }
 
-// Algorithms lists the directories of root/algos that hold a single/, multi/ or opt/ table.
+// TableDirs are the table directories of an algorithm.
+var TableDirs = []string{"single", "multi", "opt", "eco-single", "eco-multi"}
+
+// Algorithms lists the directories of root/algos that hold one of the TableDirs.
 func Algorithms(root string) []string {
 	dirs, _ := filepath.Glob(filepath.Join(root, "algos", "*"))
 	var out []string
 	for _, d := range dirs {
-		for _, t := range []string{"single", "multi", "opt"} {
+		for _, t := range TableDirs {
 			if fi, err := os.Stat(filepath.Join(d, t)); err == nil && fi.IsDir() {
 				out = append(out, filepath.Base(d))
 				break
@@ -92,11 +98,24 @@ type Program struct {
 }
 
 // Programs lists the programs of a language whose label passes the filter: single/LANG, opt/LANG,
-// then multi/LANG and multi/LANG-*.
+// multi/LANG and multi/LANG-*, then eco-single/LANG, eco-multi/LANG and eco-multi/LANG-*.
 func (a *Algo) Programs(lang string, sel Selection) []Program {
 	var out []Program
 	add := func(dir, label string) {
-		if fi, err := os.Stat(dir); err == nil && fi.IsDir() && sel.Label(label) {
+		fi, err := os.Stat(dir)
+		if err != nil || !fi.IsDir() {
+			return
+		}
+		// A cell with several libraries (SPEC §3): LANG/BIB/ for each, label LANG-BIB-<table>.
+		if libs := libraryDirs(dir); libs != nil {
+			for _, bib := range libs {
+				if l := lang + "-" + bib + strings.TrimPrefix(label, lang); sel.Label(l) {
+					out = append(out, Program{filepath.Join(dir, bib), l})
+				}
+			}
+			return
+		}
+		if sel.Label(label) {
 			out = append(out, Program{dir, label})
 		}
 	}
@@ -107,7 +126,33 @@ func (a *Algo) Programs(lang string, sel Selection) []Program {
 	for _, d := range others {
 		add(d, filepath.Base(d))
 	}
+	add(filepath.Join(a.Dir, "eco-single", lang), lang+"-eco-single")
+	add(filepath.Join(a.Dir, "eco-multi", lang), lang+"-eco")
+	others, _ = filepath.Glob(filepath.Join(a.Dir, "eco-multi", lang+"-*"))
+	for _, d := range others {
+		add(d, filepath.Base(d)+"-eco")
+	}
 	return out
+}
+
+// libraryDirs lists the subfolders of dir when it holds no file of its own (hidden entries aside):
+// the programs of a cell with several libraries. Otherwise nil: dir is a program.
+func libraryDirs(dir string) []string {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return nil
+	}
+	var libs []string
+	for _, e := range entries {
+		switch {
+		case strings.HasPrefix(e.Name(), "."):
+		case !e.IsDir():
+			return nil
+		default:
+			libs = append(libs, e.Name())
+		}
+	}
+	return libs
 }
 
 // Run is a program built into ALGO/bin/: its label and the command line that starts it, without

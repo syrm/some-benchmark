@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Benchmarks par langage</title>
-<meta name="claude:search" content="Tableau de résultats de benchmarks (Benchmarks Game et autres) comparant Tenor, C, Rust, Zig, Nim, Go, Java et C#. Une ligne par benchmark, une colonne par langage, chaque cellule colorée selon son rang (1er, 2e, 3e, dernier). On bascule entre multi-thread, mono-thread et optimisé (régions, parallélisme standard, calcul à la compilation, avec son propre classement), temps réel, temps CPU ou mémoire, et on déplie une ligne pour voir chaque programme.">
+<meta name="claude:search" content="Tableau de résultats de benchmarks (Benchmarks Game et autres) comparant Tenor, C, Rust, Zig, Nim, Go, Java et C#. Une ligne par benchmark, une colonne par langage, chaque cellule colorée selon son rang (1er, 2e, 3e, dernier). Deux catégories, chacune avec son propre classement : langage pur (multi-thread, mono-thread et optimisé) et écosystème (bibliothèques, multi-thread et mono-thread) ; on bascule aussi entre temps réel, temps CPU ou mémoire, et on déplie une ligne pour voir chaque programme.">
 <style>
 /* VOICE work: a results sheet read by people who benchmark compilers
    IDEA the ranked results grid of a timing sheet, like the one the user showed
@@ -46,7 +46,7 @@ h1{font-size:clamp(28px,4vw,42px);line-height:1.08;letter-spacing:-.02em;margin:
 .seg span{font-size:14px;color:var(--mute);width:7.5em}
 .seg button{font:inherit;font-size:15px;min-height:44px;padding:0 16px;border-radius:8px;border:1px solid var(--line);background:var(--bg);color:var(--ink);cursor:pointer}
 .seg button[aria-pressed=true]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
-.seg button[hidden]{display:none}
+.seg[hidden],.seg button[hidden]{display:none}
 .seg button:focus-visible,tr.row:focus-visible{outline:2px solid var(--r2);outline-offset:2px}
 .legend{display:flex;flex-wrap:wrap;gap:8px;align-items:center;font-size:14px;color:var(--mute)}
 .legend+.legend{margin-top:8px}
@@ -90,7 +90,8 @@ th .tip,.det .tip{cursor:help;border-bottom:1px dotted currentColor}
   <p class="old" id="old"></p>
   <div class="top">
     <div class="ctl">
-      <div class="seg" id="tbl"><span>Tableau</span><button data-v="multi" aria-pressed="true">Multi-thread</button><button data-v="single" aria-pressed="false">Mono-thread</button><button data-v="opt" aria-pressed="false" hidden>Optimisé</button></div>
+      <div class="seg" id="cat" hidden><span>Catégorie</span><button data-v="pur" aria-pressed="true">Langage pur</button><button data-v="eco" aria-pressed="false">Écosystème</button></div>
+      <div class="seg" id="tbl"><span>Tableau</span><button data-v="multi" aria-pressed="true">Multi-thread</button><button data-v="single" aria-pressed="false">Mono-thread</button><button data-v="opt" aria-pressed="false" hidden>Optimisé</button><button data-v="eco-multi" aria-pressed="false" hidden>Multi-thread</button><button data-v="eco-single" aria-pressed="false" hidden>Mono-thread</button></div>
       <div class="seg" id="met"><span>Mesure</span><button data-v="wall" aria-pressed="true">Temps réel</button><button data-v="cpu" aria-pressed="false">Temps CPU</button><button data-v="mem" aria-pressed="false">Mémoire</button></div>
       <div class="legend"><span class="chip c1">1er</span><span class="chip c2">2e</span><span class="chip c3">3e</span><span class="chip cl">dernier</span><span>classés dans chaque ligne</span></div>
     </div>
@@ -119,7 +120,12 @@ const METRIC = {wall: {h: 'Temps réel (secondes, médiane, plus bas = mieux)', 
                 mem: {h: 'Mémoire résidente maximale (Mio, médiane, plus bas = mieux)', fmt: v => v < 10 ? v.toFixed(1) : v.toFixed(0), unit: 'Mio'}};
 const esc = s => String(s).replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
 let state = {tbl: 'multi', met: 'wall', open: new Set()};
-const TBL_NAME = {multi: 'multi-thread', single: 'mono-thread', opt: 'optimisé'};
+const TBL_NAME = {multi: 'multi-thread', single: 'mono-thread', opt: 'optimisé', 'eco-multi': 'écosystème multi-thread', 'eco-single': 'écosystème mono-thread'};
+// The two categories and their tables. Each table is ranked and scored on its own rows, so a
+// program of one category never counts in the score of the other.
+const CATS = {pur: ['multi', 'single', 'opt'], eco: ['eco-multi', 'eco-single']};
+const CAT_NAME = {pur: 'langage pur', eco: 'écosystème'};
+const catOf = t => CATS.eco.includes(t) ? 'eco' : 'pur';
 try { Object.assign(state, JSON.parse(localStorage.getItem('bench-report') || '{}'), {open: new Set()}); } catch (e) {}
 
 // Best program per language in a row, and its rank: dense ranking on the shown (rounded) values,
@@ -239,7 +245,8 @@ function versions() {
 
 function renderMethod() {
   const link = (url, text) => url ? `<a href="${esc(url)}" target="_blank" rel="noopener">${esc(text)}</a>` : esc(text);
-  const specs = sel.tag ? '' : ['multi', 'single'].filter(k => D.tables[k]).map(k => `<li>Algorithmes naïfs du tableau ${TBL_NAME[k]} : ${D.tables[k].map(r => link(repoUrl(`algos/${r.algo}/${k}/README.md`), r.algo)).join(', ')}</li>`).join('');
+  const specs = sel.tag ? '' : ['multi', 'single', 'eco-multi', 'eco-single'].filter(k => D.tables[k] && D.tables[k].length).map(k => `<li>${CATS.eco.includes(k) ? 'Règles' : 'Algorithmes naïfs'} du tableau ${TBL_NAME[k]} : ${D.tables[k].map(r => link(repoUrl(`algos/${r.algo}/${k}/README.md`), r.algo)).join(', ')}</li>`).join('');
+  const eco = CATS.eco.some(k => D.tables[k]);
   const max = D.maxTime;
   document.getElementById('foot').innerHTML = `
 <h2>Calcul du score</h2>
@@ -248,8 +255,15 @@ le score d'un langage est la moyenne géométrique de ces rapports. ×1 voudrait
 Chaque benchmark pèse autant quelle que soit sa durée, et « deux fois plus lent » coûte autant partout (Fleming et Wallace, 1986).
 Chaque cellule est le meilleur programme du langage, à la médiane des exécutions mesurées par hyperfine.${max ? ` Un programme qui échoue, dont la sortie diffère de la référence ou qui dépasse ${max} s est compté ${max} s : le score du langage est alors un minimum (≥).` : ''}
 Un † signale un langage dont la bibliothèque standard n'offre pas ce que l'algorithme demande (bibliothèque tierce ou substitut, précisé au survol).</p>
-<h2>Méthode : des algorithmes naïfs</h2>
-<p>Dans chaque tableau, tous les langages suivent le même algorithme naïf, décrit dans le <code>README.md</code> du tableau : la même structure de calcul,
+${eco ? `<h2>Deux catégories</h2>
+<p>Le <b>langage pur</b> (multi-thread, mono-thread, optimisé) répond à « à code égal, quel compilateur et quel runtime vont le plus vite ? » ;
+l'<b>écosystème</b> (multi-thread, mono-thread) à « que donne le langage avec les bibliothèques que ses développeurs utilisent vraiment ? ».
+Chaque tableau a son propre classement et son propre score : un programme d'une catégorie ne compte jamais dans le score de l'autre.</p>
+<h2>L'écosystème</h2>
+<p>Le cœur du travail passe par une bibliothèque, utilisée comme ses utilisateurs l'utilisent : le standard du langage ou de la plateforme d'abord,
+sinon la bibliothèque dominante de fait de l'écosystème. Les règles de chaque algorithme sont dans le <code>README.md</code> de son tableau <code>eco-single/</code> ou <code>eco-multi/</code>.</p>` : ''}
+<h2>Méthode du langage pur : des algorithmes naïfs</h2>
+<p>Dans chaque tableau${eco ? ' du langage pur' : ''}, tous les langages suivent le même algorithme naïf, décrit dans le <code>README.md</code> du tableau : la même structure de calcul,
 les structures de données et bibliothèques standard du langage, sans astuce d'optimisation propre à une implémentation.
 Le benchmark compare ainsi les langages, leurs compilateurs et leurs runtimes sur le même travail, et non le talent ou le temps passé par l'auteur de chaque programme.
 En multi-thread, chaque programme découpe le travail en blocs contigus statiques sur des threads standard créés puis attendus ; threadring et virtualthreads mesurent eux les tâches légères standard du langage.
@@ -317,7 +331,7 @@ function render() {
     ? `${top.map(x => x.name).join(' et ')} ${top.length > 1 ? 'sont' : 'est'} ${state.met === 'mem' ? 'le plus économe' : 'le plus rapide'} : ${fmtG(scored[0])}`
     : 'Aucun résultat ' + label;
   document.getElementById('gridh').textContent = m.h;
-  document.getElementById('podh').textContent = `Score par langage, ${metWord}`;
+  document.getElementById('podh').textContent = `Score par langage, ${CAT_NAME[catOf(state.tbl)]}, ${metWord}`;
   renderMethod();
   // Colors of the scores as in the grid: dense ranking on the shown scores (equal scores share a
   // place), 1st, 2nd and 3rd, and "last" for the worst score unless every score is equal.
@@ -357,15 +371,19 @@ function render() {
   }).join('');
   document.getElementById('t').innerHTML = head + '<tbody>' + body + '</tbody>';
   for (const g of ['tbl', 'met']) for (const b of document.querySelectorAll(`#${g} button`)) b.setAttribute('aria-pressed', b.dataset.v === state[g]);
+  // The tables of the category shown; the category switch only when there are écosystème results.
+  const cat = catOf(state.tbl);
+  for (const b of document.querySelectorAll('#cat button')) b.setAttribute('aria-pressed', b.dataset.v === cat);
+  document.getElementById('cat').hidden = !CATS.eco.some(k => D.tables[k]);
+  for (const b of document.querySelectorAll('#tbl button')) b.hidden = catOf(b.dataset.v) !== cat || !D.tables[b.dataset.v];
   try { localStorage.setItem('bench-report', JSON.stringify({tbl: state.tbl, met: state.met})); } catch (e) {}
 }
 
 function facts() {
-document.querySelector('#tbl button[data-v="opt"]').hidden = !D.tables.opt;
 const counts = Object.values(D.tables).flat().flatMap(r => r.programs.map(p => p.runs));
 const minRuns = Math.min(...counts), maxRuns = Math.max(...counts);
 const samples = counts.length === 0 ? '' : `médianes de ${minRuns === maxRuns ? minRuns : `${minRuns} à ${maxRuns}`} exécutions (hyperfine)`;
-const cpu = D.cpu ? `${D.cpu} cœurs en multi-thread et optimisé` : '';
+const cpu = D.cpu ? `${D.cpu} cœurs en multi-thread (langage pur et écosystème) et optimisé` : '';
 document.getElementById('ver').classList.toggle('past', !!sel.tag);
 document.getElementById('old').textContent = sel.tag ? `Vous regardez le rapport du tag ${sel.tag}` + (sel.tagDate ? ` (${sel.tagDate})` : '') + ', pas les derniers résultats.' : '';
 document.getElementById('facts').textContent = [D.model, cpu, D.date && `résultats du ${D.date}`, samples].filter(Boolean).join(' · ');
@@ -404,6 +422,9 @@ pick.addEventListener('change', () => {
 facts();
 for (const g of ['tbl', 'met']) document.getElementById(g).addEventListener('click', e => {
   const b = e.target.closest('button'); if (b) { state[g] = b.dataset.v; render(); }
+});
+document.getElementById('cat').addEventListener('click', e => {
+  const b = e.target.closest('button'); if (b) { state.tbl = CATS[b.dataset.v].find(k => D.tables[k]) || state.tbl; render(); }
 });
 const toggle = tr => { const k = tr.dataset.k; state.open.has(k) ? state.open.delete(k) : state.open.add(k); render(); document.querySelector(`tr.row[data-k="${CSS.escape(k)}"]`)?.focus(); };
 const t = document.getElementById('t');

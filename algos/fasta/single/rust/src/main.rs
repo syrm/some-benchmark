@@ -1,7 +1,8 @@
-// fasta, single-threaded, the plain algorithm of the single-thread table (see single/README.md): one
-// linear congruential generator stepped once per nucleotide, the nucleotide chosen by a linear
-// search in the cumulative probabilities, the lines of 60 written one by one through a BufWriter
-// of the standard library (default capacity).
+// fasta, single table (SPEC.md, annex A.4): the ALU sequence repeated over 2n nucleotides, then 3n
+// and 5n nucleotides drawn from the IUB and HOMO probabilities. One linear congruential generator
+// (seed 42), stepped once per nucleotide in output order and divided by IM in f64; the nucleotide
+// is the first symbol whose cumulative probability exceeds the draw, found by a linear search. Lines
+// of 60, each written in one write through a BufWriter of the default capacity, on one thread.
 
 use std::io::{self, BufWriter, Write};
 
@@ -73,8 +74,7 @@ fn random(out: &mut impl Write, rng: &mut Random, header: &str, symbols: &[u8], 
 
 fn main() -> io::Result<()> {
     let n: usize = std::env::args().nth(1).and_then(|s| s.parse().ok()).unwrap_or(1000);
-    let stdout = io::stdout();
-    let mut out = BufWriter::new(stdout.lock());
+    let mut out = BufWriter::new(io::stdout().lock());
     let mut rng = Random(42);
     repeat(&mut out, ">ONE Homo sapiens alu\n", n * 2)?;
     random(&mut out, &mut rng, ">TWO IUB ambiguity codes\n", b"acgtBDHKMNRSVWY",

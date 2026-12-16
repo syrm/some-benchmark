@@ -104,15 +104,16 @@ func algorithms(algos string) []string {
 	return append(out, extra...)
 }
 
-// tableRows reads the last results of a table (multi, single or opt) of every algorithm, and the
+// tableRows reads the last results of a table (multi, single, opt, eco-multi or eco-single) of every algorithm, and the
 // time of the most recent one.
 func tableRows(root, table, suffix string) ([]*Row, time.Time, error) {
 	rows := []*Row{}
 	var newest time.Time
 	algos := filepath.Join(root, "algos")
-	// bench/ names every table with the CPU budget: results-{multi,single,opt}-cpuN, results-cpuN.
-	names := map[string][]string{"single": {"results-single"}, "opt": {"results-opt"}}[table]
-	if names == nil {
+	// bench/ names every table with the CPU budget: results-{multi,single,opt,eco-multi,eco-single}-cpuN,
+	// results-cpuN ("all", shown as multi).
+	names := []string{"results-" + table}
+	if table == "multi" {
 		names = []string{"results-multi", "results"}
 	}
 	for _, algo := range algorithms(algos) {
