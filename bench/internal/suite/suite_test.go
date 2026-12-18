@@ -74,7 +74,9 @@ func TestPrograms(t *testing.T) {
 
 func TestLibraryPrograms(t *testing.T) {
 	root := t.TempDir()
-	for _, d := range []string{"a/single/c/src", "a/eco-single/c/jansson", "a/eco-single/c/json-c", "a/eco-multi/c/libuv"} {
+	// A build output (target/) left next to the libraries is not one of them.
+	for _, d := range []string{"a/single/c/src", "a/eco-single/c/jansson", "a/eco-single/c/json-c", "a/eco-single/c/target",
+		"a/eco-multi/c/libuv"} {
 		if err := os.MkdirAll(filepath.Join(root, "algos", d), 0o755); err != nil {
 			t.Fatal(err)
 		}

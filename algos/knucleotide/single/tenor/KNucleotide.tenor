@@ -1,0 +1,222 @@
+// k-nucleotide, single table (SPEC.md, annex A.7), one thread: the sequence THREE is read from
+// standard input, each letter converted once to a code 0-3. For each length k, the key of every
+// k-mer is recomputed at each position by a loop of k (key * 4 + code, 64 bits) and counted in the
+// hash table the annex imposes, written here: open addressing, uint64 keys and uint32 counts in two
+// arrays, capacity 1024 at first, multiplicative hash, linear probing, doubled when more than half
+// full. Prints the frequencies of the 1-mers and 2-mers, rounded from their exact binary value
+// (BigDecimal.fromExact, SPEC.md §4.7), then for each of 5 motifs its count and the number of keys
+// of its table.
+
+import tenor.io.IOException;
+import tenor.math.BigDecimal;
+import tenor.math.RoundingMode;
+import tenor.util.Arrays;
+import tenor.util.Comparator;
+
+public class KNucleotide {
+    /**
+     * The hash table of the annex. A slot is empty when its count is 0: every key held has been
+     * counted at least once.
+     */
+    static final class Table {
+        uint64[] keys;
+        uint32[] counts;
+        int32 bits;
+        uint64 size;
+
+        Table(int32 bits) {
+            this.bits = bits;
+            this.keys = new uint64[((uint64) 1) << bits];
+            this.counts = new uint32[((uint64) 1) << bits];
+        }
+
+        uint64 slot(uint64 key) {
+            return (key * 0x9E3779B97F4A7C15) >> (64 - bits);
+        }
+
+        void add(uint64 key, uint32 n) {
+            uint64 wrap = counts.length - 1;
+            uint64 i = slot(key);
+            while (counts[i] != 0) {
+                if (keys[i] == key) {
+                    counts[i] = counts[i] + n;
+                    return;
+                }
+                i = (i + 1) & wrap;
+            }
+            keys[i] = key;
+            counts[i] = n;
+            size = size + 1;
+            if (size * 2 > wrap + 1) {
+                // more than half full: double, reinsert every entry in slot order
+                uint64[] oldKeys = keys;
+                uint32[] oldCounts = counts;
+                bits = bits + 1;
+                size = 0;
+                keys = new uint64[((uint64) 1) << bits];
+                counts = new uint32[((uint64) 1) << bits];
+                for (uint64 j = 0; j < oldCounts.length; j = j + 1) {
+                    if (oldCounts[j] != 0) {
+                        add(oldKeys[j], oldCounts[j]);
+                    }
+                }
+            }
+        }
+
+        uint32 get(uint64 key) {
+            uint64 wrap = counts.length - 1;
+            uint64 i = slot(key);
+            while (counts[i] != 0) {
+                if (keys[i] == key) {
+                    return counts[i];
+                }
+                i = (i + 1) & wrap;
+            }
+            return 0;
+        }
+
+        /** Adds the occupied slots of other, in slot order. */
+        void addAll(Table other) {
+            for (uint64 j = 0; j < other.counts.length; j = j + 1) {
+                if (other.counts[j] != 0) {
+                    add(other.keys[j], other.counts[j]);
+                }
+            }
+        }
+    }
+
+    static final class Entry {
+        final uint64 key;
+        final uint32 count;
+
+        Entry(uint64 key, uint32 count) {
+            this.key = key;
+            this.count = count;
+        }
+    }
+
+    /** Decreasing count, then increasing key (alphabetical order). */
+    static final class ByCount implements Comparator<Entry> {
+        public int32 compare(Entry a, Entry b) {
+            if (a.count != b.count) {
+                return a.count > b.count ? -1 : 1;
+            }
+            return a.key < b.key ? -1 : (a.key > b.key ? 1 : 0);
+        }
+    }
+
+    static uint8 code(uint8 c) {
+        if (c == 65 or c == 97) {
+            return 0;
+        }
+        if (c == 67 or c == 99) {
+            return 1;
+        }
+        if (c == 71 or c == 103) {
+            return 2;
+        }
+        if (c == 84 or c == 116) {
+            return 3;
+        }
+        throw new IllegalArgumentException("not a nucleotide: " + c);
+    }
+
+    static void count(uint8[] seq, int32 k, uint64 first, uint64 last, Table table) {
+        for (uint64 i = first; i < last; i = i + 1) {
+            uint64 key = 0;
+            for (uint64 j = i; j < i + (uint64) k; j = j + 1) {
+                key = key * 4 + (uint64) seq[j];
+            }
+            table.add(key, 1);
+        }
+    }
+
+    static uint64 positions(uint8[] seq, int32 k) {
+        return seq.length + 1 > (uint64) k ? seq.length - (uint64) k + 1 : 0;
+    }
+
+    // x with 3 decimals, rounded half to even from its exact binary value (SPEC.md §4.7).
+    static String format3(fp64 x) {
+        return BigDecimal.fromExact(x).setScale(3, RoundingMode.HALF_EVEN).toPlainString();
+    }
+
+    static void frequencies(StringBuilder out, Table table, uint64 total, int32 k) {
+        Entry[] entries = new Entry[table.size];
+        uint64 n = 0;
+        for (uint64 j = 0; j < table.counts.length; j = j + 1) {
+            if (table.counts[j] != 0) {
+                entries[n] = new Entry(table.keys[j], table.counts[j]);
+                n = n + 1;
+            }
+        }
+        Arrays.sort(entries, new ByCount());
+        String letters = "ACGT";
+        for (Entry e : entries) {
+            for (int32 j = 0; j < k; j = j + 1) {
+                out.append(letters.charAt((uint64) ((e.key >> (2 * (k - 1 - j))) & 3)));
+            }
+            out.append(' ').append(format3((100.0 * (fp64) e.count) / (fp64) total)).append('\n');
+        }
+        out.append('\n');
+    }
+
+    static void occurrences(StringBuilder out, Table table, String motif) {
+        uint8[] m = motif.toUtf8();
+        uint64 key = 0;
+        for (uint64 j = 0; j < m.length; j = j + 1) {
+            key = key * 4 + (uint64) code(m[j]);
+        }
+        out.append(table.get(key)).append('\t').append(motif).append('\t').append(table.size).append('\n');
+    }
+
+    /** The lines after the one that starts with ">THREE", up to the next '>' line, as codes 0-3. */
+    static uint8[] readSequence() throws IOException {
+        uint8[] input = System.in.readAllBytes();
+        uint8[] three = ">THREE".toUtf8();
+        uint8[] seq = new uint8[input.length];
+        uint64 len = 0;
+        boolean inside = false;
+        uint64 start = 0;
+        while (start < input.length) {
+            uint64 end = start;
+            while (end < input.length and input[end] != 10) {
+                end = end + 1;
+            }
+            if (input[start] == 62) {
+                if (inside) {
+                    break;
+                }
+                inside = end - start >= three.length;
+                for (uint64 i = 0; inside and i < three.length; i = i + 1) {
+                    inside = input[start + i] == three[i];
+                }
+            } else if (inside) {
+                for (uint64 i = start; i < end; i = i + 1) {
+                    seq[len] = code(input[i]);
+                    len = len + 1;
+                }
+            }
+            start = end + 1;
+        }
+        return Arrays.copyOf(seq, len);
+    }
+
+    static Table tableOf(uint8[] seq, int32 k) {
+        Table table = new Table(10);
+        count(seq, k, 0, positions(seq, k), table);
+        return table;
+    }
+
+    public static void main(String[] args) throws IOException {
+        uint8[] seq = readSequence();
+        StringBuilder out = new StringBuilder();
+        frequencies(out, tableOf(seq, 1), positions(seq, 1), 1);
+        frequencies(out, tableOf(seq, 2), positions(seq, 2), 2);
+        String[] motifs = ["GGT", "GGTA", "GGTATT", "GGTATTTTAATT", "GGTATTTTAATTTATAGT"];
+        for (String motif : motifs) {
+            occurrences(out, tableOf(seq, (int32) motif.length()), motif);
+        }
+        System.out.print(out.toString());
+        System.out.flush();
+    }
+}

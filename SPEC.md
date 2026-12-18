@@ -300,8 +300,10 @@ Règles complémentaires :
   autre chose.
 - **Une candidate doit faire le travail de la section**, à tout niveau : `hsearch` de POSIX (une
   seule table, sans parcours) ne fait pas celui de knucleotide, `std/re` de Nim, dépréciée, charge
-  PCRE 1, que Debian ne livre plus, et `stint` de Nim, à largeur fixe choisie à la compilation, ne
-  fait pas l'arithmétique de taille quelconque de bignums et pidigits.
+  PCRE 1, que Debian ne livre plus, `stint` de Nim, à largeur fixe choisie à la compilation, ne
+  fait pas l'arithmétique de taille quelconque de bignums et pidigits, et le paquet `zstd` de Nim
+  (0.9.0), qui compresse par `ZSTD_compressCCtx` sans pouvoir activer la somme de contrôle, ne fait
+  pas celui de zstd ; le compléter par des `importc` serait une liaison écrite pour le benchmark.
 - **Le choix est épinglé** au §6.4 : bibliothèque, niveau de l'échelle, chiffres de la source
   avec la date du relevé ; la version utilisée est archivée avec les résultats (§9.1).
 
@@ -344,7 +346,7 @@ case à plusieurs bibliothèques (niveau 3) a un programme par bibliothèque.
 | | Go | `github.com/klauspost/compress/zstd` | 2 | 3 691 modules ; 293 au suivant (`DataDog/zstd`) |
 | | Java | `zstd-jni` (liaison à libzstd) | 2 | 355 dépendants directs ; 57 au suivant (aircompressor) |
 | | C# | `ZstandardStream` à partir de .NET 11 ; avant, ZstdSharp.Port | 1 ; 2 | ZstdSharp.Port 323 M ; 19,7 M au suivant (IronCompress) |
-| | Nim | `zstd` (liaison à libzstd) | 2 | 3 dépendants ; aucun aux autres (`zimstd`, `remizstd`) |
+| | Nim | absent | 4 | `zstd` (liaison à libzstd, 3 dépendants ; aucun aux autres) n'active pas la somme de contrôle (§6.2) |
 | | Zig | absent | 4 | `std.compress.zstd` ne fait que décompresser |
 
 Sources : Debian sid (paquets binaires amd64), crates.io (téléchargements depuis l'origine),
@@ -584,8 +586,8 @@ l'écosystème, où ils sont l'information mesurée.
 | bignums, pidigits | GMP (C) a des décennies d'assembleur ; `num-bigint` (Rust) est en Rust pur ; `BigInteger` de C# est réputé lent. |
 | regexredux | Le moteur : automates finis (Rust `regex`) contre retour arrière (Java), interprété (C# sans `Compiled`) ou POSIX de la libc (C, Zig), souvent d'un ordre de grandeur plus lent. |
 | knucleotide | Le hachage par défaut (SipHash en Rust, conçu contre les attaques plutôt que pour la vitesse) et le boxing (`HashMap<Long, Integer>` en Java). |
-| zstd | L'implémentation : libzstd en C, Rust, Java et Nim ; la sienne en Go et en Tenor ; pour C#, selon la version de .NET (§6.4). Hors score (§10). |
-| threadring, virtualthreads | L'ordonnanceur et la taille d'une tâche dans le runtime. En virtualthreads, `asyncdispatch` (Nim) n'occupe qu'un des 8 cœurs. Hors score (§10). |
+| zstd | L'implémentation : libzstd en C, Rust et Java ; la sienne en Go et en Tenor ; pour C#, selon la version de .NET (§6.4). Hors score (§10). |
+| threadring, virtualthreads | L'ordonnanceur et la taille d'une tâche dans le runtime. En virtualthreads, `asyncdispatch` (Nim) n'occupe qu'un des 8 cœurs, et son temps n'est pas publié (A.15). En threadring, libuv (C) fait un appel système par passage (A.14). Hors score (§10). |
 
 Une bibliothèque standard riche avantage structurellement son langage dans l'écosystème. Tenor,
 dont la bibliothèque standard couvre toutes ces familles (JSON plat, zstd, regex, tâches légères,
@@ -2332,9 +2334,18 @@ Arguments : `n` en premier argument. Le tableau eco-multi utilise la taille de `
   canaux `tokio::sync::mpsc` de capacité 1.
 - **C : un programme par boucle d'événements, libevent, libev et libuv** (§6.4). La boucle tourne
   sur le thread principal ; une tâche est un événement sans descripteur de fichier, dont le rappel
-  garde l'état de la tâche, et la réveiller (lui passer le jeton, ouvrir le verrou), c'est activer
-  cet événement à la main. Les appels de chaque bibliothèque sont fixés ici avec son premier
-  programme.
+  garde l'état de la tâche, et la réveiller (lui passer le jeton), c'est activer cet événement à la
+  main. Les appels sont fixés :
+  - libevent : `event_new(base, -1, 0, rappel, état)`, réveillé par `event_active`, la boucle par
+    `event_base_dispatch` ;
+  - libev : un `ev_watcher` nu, préparé par `ev_init` et jamais démarré, réveillé par
+    `ev_feed_event(…, EV_CUSTOM)`, la boucle par `ev_run` ;
+  - libuv : un `uv_idle_t`, réveillé par `uv_idle_start` et arrêté par son rappel (`uv_idle_stop`),
+    la boucle par `uv_run`. libuv n'a pas d'événement sans descripteur qu'on active à la main. Tant
+    qu'une poignée idle est active, chaque tour de boucle fait un `epoll_wait` sans attente : un
+    appel système par passage, que les deux autres bibliothèques ne paient pas. `uv_async_send`
+    n'est pas retenu : à chaque réveil, la boucle parcourt toutes ses poignées async, 503 par
+    passage.
 - **Zig est absent** (§6.4) : `std.Io.Evented` ne compile pas en 0.17.1 ; il est à reprendre quand
   il compilera.
 - **Un cœur** : pas de `BENCH_CPU` dans le programme ; le tableau est mesuré avec `BENCH_CPU=1`
@@ -2395,11 +2406,15 @@ Arguments : `n` en premier argument. Le tableau multi utilise la taille de `benc
     `TaskCompletionSource` créé avec `TaskCreationOptions.RunContinuationsAsynchronously`, puis
     `Task.WhenAll` ;
   - Nim : l'appel d'une procédure `{.async.}`, un `Future[void]` commun complété une fois, puis
-    `waitFor all(…)` ;
+    `waitFor all(…)`. En Nim 2.4, `asyncfutures` ajoute chaque attente au bout de la liste des
+    rappels du futur en la parcourant depuis sa tête : n tâches coûtent O(n²), et le temps
+    mesurerait ce parcours plutôt que le coût d'une tâche. **Le temps de Nim n'est pas publié** ;
+    sa mémoire par tâche l'est ;
   - Rust (eco-multi) : `tokio::spawn`, un canal `tokio::sync::watch` (`send(true)`, les tâches
     attendent `wait_for`), puis chaque `JoinHandle` attendu dans l'ordre ;
-  - Tenor : `VirtualThread`, avec le verrou et l'attente de sa bibliothèque standard, à nommer ici
-    avec le programme.
+  - Tenor : `VirtualThread.spawn(…)`, un `CompletableFuture` commun (`tenor.util.concurrent`,
+    qui n'a ni `CountDownLatch` ni barrière) attendu par `get` dans chaque tâche et complété une
+    fois par `complete`, puis `join` de chaque thread, gardé dans un tableau.
 - **Chiffre principal : la mémoire par tâche**, (pic de RSS à n − pic de RSS à n/2) / (n/2), avec
   les deux exécutions du §9.1 (essai à n, contrôle à n/2), publiée à côté du temps. La différence
   retire ce que le runtime occupe quel que soit n (tas réservé de la JVM ou de .NET, threads du
@@ -2440,9 +2455,16 @@ Arguments : `n` en premier argument. Le tableau eco-multi utilise la taille de `
   de tâches légères standard : il utilise tokio (`#[tokio::main]`, runtime par défaut).
 - **C : un programme par boucle d'événements, libevent, libev et libuv** (§6.4). La boucle tourne
   sur le thread principal ; une tâche est un événement sans descripteur de fichier, dont le rappel
-  garde l'état de la tâche, et la réveiller (lui passer le jeton, ouvrir le verrou), c'est activer
-  cet événement à la main. Les appels de chaque bibliothèque sont fixés ici avec son premier
-  programme.
+  garde l'état de la tâche, et ouvrir le verrou, c'est activer à la main chacun des n événements,
+  une fois tous créés. Les appels sont fixés :
+  - libevent : `event_new(base, -1, 0, rappel, i)`, activé par `event_active`, la boucle par
+    `event_base_dispatch` ;
+  - libev : un `ev_watcher` nu, préparé par `ev_init` et jamais démarré, activé par
+    `ev_feed_event(…, EV_CUSTOM)`, la boucle par `ev_run` ;
+  - libuv : un `uv_async_t` préparé par `uv_async_init`, activé par `uv_async_send`, la boucle par
+    `uv_run`. Ici le verrou s'ouvre une fois pour toutes les tâches : la boucle, réveillée, parcourt
+    ses poignées async un petit nombre de fois, pas une fois par tâche. threadring, qui réveille une
+    tâche à la fois, utilise `uv_idle_t` pour cette raison (A.14).
 - **Zig est absent** (§6.4) : `std.Io.Evented` ne compile pas en 0.17.1 ; il est à reprendre quand
   il compilera.
 - **Pas de `BENCH_CPU` dans le programme** : le tableau est mesuré avec le `BENCH_CPU` des
@@ -2458,11 +2480,15 @@ Arguments : `n` en premier argument. Le tableau eco-multi utilise la taille de `
     `TaskCompletionSource` créé avec `TaskCreationOptions.RunContinuationsAsynchronously`, puis
     `Task.WhenAll` ;
   - Nim : l'appel d'une procédure `{.async.}`, un `Future[void]` commun complété une fois, puis
-    `waitFor all(…)` ;
+    `waitFor all(…)`. En Nim 2.4, `asyncfutures` ajoute chaque attente au bout de la liste des
+    rappels du futur en la parcourant depuis sa tête : n tâches coûtent O(n²), et le temps
+    mesurerait ce parcours plutôt que le coût d'une tâche. **Le temps de Nim n'est pas publié** ;
+    sa mémoire par tâche l'est ;
   - Rust (eco-multi) : `tokio::spawn`, un canal `tokio::sync::watch` (`send(true)`, les tâches
     attendent `wait_for`), puis chaque `JoinHandle` attendu dans l'ordre ;
-  - Tenor : `VirtualThread`, avec le verrou et l'attente de sa bibliothèque standard, à nommer ici
-    avec le programme.
+  - Tenor : `VirtualThread.spawn(…)`, un `CompletableFuture` commun (`tenor.util.concurrent`,
+    qui n'a ni `CountDownLatch` ni barrière) attendu par `get` dans chaque tâche et complété une
+    fois par `complete`, puis `join` de chaque thread, gardé dans un tableau.
 - **Chiffre principal : la mémoire par tâche**, (pic de RSS à n − pic de RSS à n/2) / (n/2), avec
   les deux exécutions du §9.1 (essai à n, contrôle à n/2), publiée à côté du temps. La différence
   retire ce que le runtime occupe quel que soit n (tas réservé de la JVM ou de .NET, threads du
@@ -2539,12 +2565,12 @@ utilise la taille de `bench-sizes.txt`.
   `System.IO.Compression.ZstandardStream` en C# à partir de .NET 11. Sinon **la bibliothèque
   dominante de l'écosystème** (§6.4) : libzstd du système en C, la crate `zstd` en Rust,
   `github.com/klauspost/compress/zstd` en Go, `zstd-jni` en Java, ZstdSharp.Port en C# avant
-  .NET 11, le paquet Nimble `zstd` en Nim. Zig, dont la bibliothèque standard ne fait que
-  décompresser, est absent (§6.4).
+  .NET 11. Zig, dont la bibliothèque standard ne fait que décompresser, est absent, et Nim, dont le
+  paquet `zstd` n'active pas la somme de contrôle, aussi (§6.2, §6.4).
 - **Paramètres par défaut du niveau**, somme de contrôle et taille du contenu dans la trame.
 - **La version de la bibliothèque** réellement appelée est écrite sur la sortie d'erreur
   (`ZSTD_versionNumber()` pour libzstd, la version du module en Go et en C#) et archivée avec les
-  résultats (§9.1) : C et Nim appellent la libzstd du système, la crate `zstd` compile la sienne
+  résultats (§9.1) : C appelle la libzstd du système, la crate `zstd` compile la sienne
   (`zstd-sys`), `zstd-jni` embarque la sienne. Un écart entre ces builds n'est pas un écart entre
   langages.
 - **Interdit** : les dictionnaires, le réglage fin des paramètres, les implémentations écrites pour

@@ -349,3 +349,60 @@ rapport des médianes et son intervalle à 95 % par bootstrap.
   spectralnorm : s'il n'y gagne pas 3 %, l'opt redevient une copie du single.
 - mandelbrot et fasta partagent leurs blocs par un itérateur protégé par un `Mutex`, pas par un
   compteur atomique : Rust sûr ne donne pas de `&mut` disjoints depuis un indice atomique.
+
+### Décisions du 2026-12-18 (SPEC.md)
+
+- **zstd, Nim absent** (§6.2, §6.4, A.16) : le paquet `zstd` 0.9.0 compresse par
+  `ZSTD_compressCCtx`, qui ignore tout paramètre sauf le niveau, et ne peut donc pas activer la
+  somme de contrôle qu'exige A.16. Le programme la réglait par deux `importc` déclarés par lui
+  (`ZSTD_CCtx_setParameter`, `ZSTD_compress2`) : une liaison écrite pour le benchmark, que le §6.2
+  refuse. Programme `algos/zstd/eco-single/nim` retiré, jamais compilé ni mesuré.
+- **spectralnorm opt, Nim : copie du multi.** Le seul gain de la famille 1 ouvert à cet opt, des
+  threads créés une fois et une barrière entre les 40 produits (le gain cherché en Rust, voir plus
+  haut), demande une barrière de la bibliothèque standard ; celle de Nim n'en a pas, et une
+  barrière faite d'un `Lock` et d'une `Cond` de `std/locks` est écrite à la main. L'inlining de
+  `A(i, j)` (famille 4) n'apporte rien : le compilateur l'inline déjà (plus haut). Aucune mesure :
+  Nim n'a pas encore été compilé sur la machine du banc.
+- **spectralnorm opt, C** : la barrière faite main (mutex, variable de condition, compteur de
+  phase), écrite parce que macOS n'a pas `pthread_barrier_t`, est remplacée par `pthread_barrier_t`
+  de POSIX. Seule la machine du banc, sous Linux, compte. Sortie identique au multi à la taille
+  1000 avec `BENCH_CPU` = 1, 3 et 8 ; pas encore chronométré.
+- **binarytrees opt, C** : le repli sur `malloc` pour les systèmes sans `obstack` (macOS) est
+  retiré. La première zone de l'obstack, dimensionnée pour un arbre d'étirement et vidée après
+  chaque arbre, est une arène réutilisée, que la famille 7 du §5.4 permet. Sortie identique au
+  single à la profondeur 12 avec `BENCH_CPU` = 1 et 4.
+- **virtualthreads, Nim** (A.15) : le verrou imposé, un `Future[void]` commun, coûte O(n²) en Nim
+  2.4. Le temps de Nim n'est pas publié, sa mémoire par tâche l'est.
+- **virtualthreads, Tenor** (A.15) : verrou `CompletableFuture` (complété une fois, attendu par
+  `get`), `join` de chaque thread. `tenor.util.concurrent` n'a ni `CountDownLatch` ni barrière
+  (vérifié avec `tenorc` 2026.12.27).
+- **Boucles d'événements C** (A.14, A.15) : appels fixés tels que les programmes les utilisent ;
+  libuv utilise `uv_idle_t` en threadring et `uv_async_t` en virtualthreads, raison écrite dans
+  A.14.
+
+### Programmes Tenor du 2026-12-18
+
+Les 44 programmes Tenor manquants sont écrits selon SPEC.md (annexe A), avec le Java du même
+tableau pour modèle. Tous compilent (`tenorc` 2026.12.27, LLVM, `-O3`, x86-64) et passent
+`make check`, y compris à la taille du banc ; ceux qui lisent `BENCH_CPU` ont été vérifiés avec
+1, 3 et 8. Aucun n'est encore chronométré : les choix d'opt ci-dessous restent à confirmer sur la
+machine du banc (seuil de 3 % du §5.4).
+
+- **Opt, famille 1** (threads standard `Thread`, compteur `AtomicInt64`), comme les opt Java :
+  knucleotide (`7 × BENCH_CPU` blocs pris un par un, les plus grands k d'abord, fusion par le
+  thread du dernier bloc), bignums (les quatre calculs d'un tour, au plus min(`BENCH_CPU`, 4)
+  threads), jsonparse (parcours d'un tableau d'au moins 256 éléments en `BENCH_CPU` blocs ;
+  analyse séquentielle), jsonserialize (tirages gardés par le thread principal, construction et
+  écriture en `BENCH_CPU` blocs). Mêmes répartitions qu'en Java, mais un `Thread` créé par bloc au
+  lieu d'un pool.
+- **Opt, copies** : pidigits Tenor est une copie du single (calcul séquentiel, comme en Rust) ;
+  spectralnorm Tenor est une copie du multi (pas de barrière dans `tenor.util.concurrent` ; le pool
+  était plus lent : 1,21 s contre 1,17 s, plus haut).
+- **zstd, Tenor** : `tenor.util.zstd` écrit par défaut la somme de contrôle et la taille du contenu
+  (descripteur de trame 0xA4, vérifié aux niveaux 1 et 3) ; il n'a ni réglage de la somme de
+  contrôle ni appel qui donne sa version : la sortie d'erreur nomme la bibliothèque standard, dont
+  la version est celle de la chaîne Tenor archivée avec les résultats.
+- **bignums eco-single, Tenor** : `BigInteger.divide` n'accepte qu'un `BigInteger` ; les divisions
+  par un petit entier passent par `BigInteger.fromExact(k)`, ce qu'A.1 permet.
+- **Pièges du langage rencontrés** : `mask` est un mot réservé ; un `char` ne se compare qu'à un
+  `char` (l'analyseur de jsonparse compare les octets à leurs codes ASCII).

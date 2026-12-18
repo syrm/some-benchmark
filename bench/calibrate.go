@@ -103,14 +103,14 @@ func (s *session) calibrateTable(table string) (string, error) {
 				out[i] = true // far behind the fastest: not tried on larger sizes
 				continue
 			}
-			ms, code := s.timed(r, w, nil)
+			ms, code := s.timed(r, w, nil, s.givenLimit())
 			if code != 0 {
 				out[i] = true // failed or too slow: not tried on larger sizes
 				continue
 			}
 			if ms < 1000 { // best of three for short runs
 				for range 2 {
-					if m, code := s.timed(r, w, nil); code == 0 && m < ms {
+					if m, code := s.timed(r, w, nil, s.givenLimit()); code == 0 && m < ms {
 						ms = m
 					}
 				}

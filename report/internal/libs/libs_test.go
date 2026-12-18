@@ -20,7 +20,7 @@ func expected() map[string]string {
 		{"jsonparse jsonserialize", "eco-single", "c/json-glib", "json-glib"}, {"jsonparse jsonserialize", "eco-single", "rust", "serde_json"},
 		{"jsonparse jsonserialize", "eco-single", "java/jackson", "Jackson"}, {"jsonparse jsonserialize", "eco-single", "java/gson", "Gson"},
 		{"knucleotide", "eco-single eco-multi", "c", "uthash"},
-		{"zstd", "eco-single", "c rust java nim", "libzstd"}, {"zstd", "eco-single", "go", "klauspost"},
+		{"zstd", "eco-single", "c rust java", "libzstd"}, {"zstd", "eco-single", "go", "klauspost"},
 		{"regexredux", "eco-single eco-multi", "c zig", "regex POSIX"}, {"regexredux", "eco-single eco-multi", "rust", "crate regex"},
 		{"regexredux", "eco-single eco-multi", "nim", "paquet Nimble regex"},
 		{"threadring virtualthreads", "eco-multi", "c/libevent", "libevent"}, {"threadring virtualthreads", "eco-multi", "c/libev", "libev ("},

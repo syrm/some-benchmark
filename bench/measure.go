@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 
 	"somebenchmark/bench/internal/proc"
@@ -76,6 +77,9 @@ func (s *session) benchTable(table, size string) error {
 	if err != nil {
 		return err
 	}
+	if err := s.tableCPU(s.algo.Name, table); err != nil {
+		return err
+	}
 	ui.Log("")
 	ui.Log("== bench %s, %s (%s%s)", s.algo.Name, table, w.desc, s.cpuDesc)
 	res := s.resultsBase(table)
@@ -102,7 +106,7 @@ func (s *session) benchTable(table, size string) error {
 		ui.Log("%sleft out (failed): %s: %s%s", ui.Red, label, reason, ui.Reset)
 	}
 	if len(t.slow) > 0 {
-		ui.Log("%sleft out (slower than %ss): %s%s", ui.Yellow, s.maxTime, strings.Join(t.slow, " "), ui.Reset)
+		ui.Log("%sleft out (slower than %ss): %s%s", ui.Yellow, t.maxTime, strings.Join(t.slow, " "), ui.Reset)
 	}
 	if len(t.measured) == 0 {
 		return exitf(2, "no eligible program measured for %s", table)
@@ -129,7 +133,7 @@ func (s *session) benchTable(table, size string) error {
 		"stdout-sha256": lines(t.hash),
 		"slow":          lines(t.slow...),
 		"failed":        lines(t.failed...),
-		"env":           s.runEnv(),
+		"env":           s.runEnv(t.maxTime),
 		"model":         cpuModel(),
 		"toolchains":    toolchains(),
 		"fp":            fp + "\n",
@@ -160,8 +164,8 @@ func lines(values ...string) string {
 }
 
 // runEnv is the run environment of the programs: the variables set for them, the CPUs they are
-// pinned to, and MAX_TIME (the report counts a left-out program as MAX_TIME).
-func (s *session) runEnv() string {
+// pinned to, and maxTime, the MAX_TIME of the table (the report counts a left-out program as it).
+func (s *session) runEnv(maxTime string) string {
 	var b strings.Builder
 	for _, v := range []string{"BENCH_CPU", "OMP_NUM_THREADS", "RAYON_NUM_THREADS", "TOKIO_WORKER_THREADS", "GOMAXPROCS",
 		"DOTNET_PROCESSOR_COUNT", "JAVA_TOOL_OPTIONS", "TENOR_VT_STACK_RESERVE"} {
@@ -172,8 +176,25 @@ func (s *session) runEnv() string {
 	if len(s.prefix) > 0 {
 		fmt.Fprintf(&b, "PIN=%s\n", strings.Join(s.prefix, " "))
 	}
-	fmt.Fprintf(&b, "MAX_TIME=%s\n", s.maxTime)
+	fmt.Fprintf(&b, "MAX_TIME=%s\n", maxTime)
 	return b.String()
+}
+
+// tableMaxTime is the MAX_TIME of a table: as given, else the one of its last bench (results .env),
+// else noRefLimit.
+func (s *session) tableMaxTime(table string) string {
+	if s.maxTime != "" {
+		return s.maxTime
+	}
+	b, _ := os.ReadFile(s.resultsBase(table) + ".env")
+	for l := range strings.Lines(string(b)) {
+		if v, ok := strings.CutPrefix(strings.TrimSpace(l), "MAX_TIME="); ok {
+			if _, err := strconv.ParseFloat(v, 64); err == nil {
+				return v
+			}
+		}
+	}
+	return seconds(noRefLimit)
 }
 
 // cpuModel is the model name of the processor (Linux, macOS), or nothing.
@@ -214,7 +235,7 @@ func (s *session) resultsBase(table string) string {
 // measureRules is the version of the measurement rules of bench (how a program is admitted, run,
 // timed and checked): increase it with a change that alters the results of a table, and every
 // table is measured again. A change of messages, report or code layout leaves it alone.
-const measureRules = 1
+const measureRules = 3
 
 // machine describes the computer: a table measured on another one, or before a change of its
 // system, is measured again (SPEC §9.1).
@@ -246,7 +267,7 @@ func (s *session) tableFingerprint(table string, w workload) (string, error) {
 		ref, _ = sha256File(s.expected)
 	}
 	fmt.Fprintf(h, "workload %q %q %q\nreference %s\nprefix %q\nenv %s\nhyperfine %q %s\nsmoke %v\n",
-		w.args, w.input, w.desc, ref, s.prefix, s.runEnv(), s.hyperfine, toolchainLines()["hyperfine"], s.smoke)
+		w.args, w.input, w.desc, ref, s.prefix, s.runEnv(s.maxTimeRule()), s.hyperfine, toolchainLines()["hyperfine"], s.smoke)
 	fmt.Fprintf(h, "rules %d\n%s", measureRules, machine())
 	return hex.EncodeToString(h.Sum(nil)), nil
 }

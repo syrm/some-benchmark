@@ -141,6 +141,8 @@ const foreignTip = f => `${f.pct.toFixed(1)} % du temps CPU dans des bibliothèq
   (f.unknown >= 1 ? ` (${f.unknown.toFixed(1)} % non attribué)` : '');
 const failText = r => r === 'output differs from the reference' ? 'sortie différente de la référence'
   : r.replace(/^exit code (\d+)$/, "code de sortie $1");
+// MAX_TIME of a row: the one its bench recorded (30 times the reference, SPEC §9.1), else the page's.
+const rowMax = r => +(r.env && r.env.MAX_TIME) || D.maxTime;
 function rank(row, met) {
   const m = METRIC[met], cells = {}, excluded = [];
   for (const p of row.programs) {
@@ -161,7 +163,7 @@ function rank(row, met) {
   for (const p of row.slow) {
     cells[p.lang] ??= {slow: true, names: [], failed: true};
     if (!cells[p.lang].slow) continue;
-    cells[p.lang].names.push(p.failed ? `${p.name} : échec (${failText(p.failed)})` : `${p.name} : plus de ${D.maxTime} s`);
+    cells[p.lang].names.push(p.failed ? `${p.name} : échec (${failText(p.failed)})` : `${p.name} : plus de ${rowMax(row)} s`);
     if (!p.failed) cells[p.lang].failed = false;
   }
   const distinct = [...new Set(measured.map(c => c.shown))].sort((a, b) => a - b);
@@ -253,7 +255,7 @@ function renderMethod() {
 <p>Pour chaque benchmark, le temps (ou la mémoire) de chaque langage est divisé par le meilleur du benchmark ;
 le score d'un langage est la moyenne géométrique de ces rapports. ×1 voudrait dire premier partout ; ×2, deux fois plus lent que le meilleur en moyenne.
 Chaque benchmark pèse autant quelle que soit sa durée, et « deux fois plus lent » coûte autant partout (Fleming et Wallace, 1986).
-Chaque cellule est le meilleur programme du langage, à la médiane des exécutions mesurées par hyperfine.${max ? ` Un programme qui échoue, dont la sortie diffère de la référence ou qui dépasse ${max} s est compté ${max} s : le score du langage est alors un minimum (≥).` : ''}
+Chaque cellule est le meilleur programme du langage, à la médiane des exécutions mesurées par hyperfine.${max ? ` Un programme qui échoue, dont la sortie diffère de la référence ou qui dépasse MAX_TIME (30 fois le temps d’essai du programme de référence, 60 s sans référence) est compté MAX_TIME : le score du langage est alors un minimum (≥).` : ''}
 Un † signale un langage dont la bibliothèque standard n'offre pas ce que l'algorithme demande (bibliothèque tierce ou substitut, précisé au survol).</p>
 ${eco ? `<h2>Deux catégories</h2>
 <p>Le <b>langage pur</b> (multi-thread, mono-thread, optimisé) répond à « à code égal, quel compilateur et quel runtime vont le plus vite ? » ;
@@ -312,14 +314,14 @@ function render() {
   // maxTime counts as maxTime, so its score is then a lower bound (shown with ≥). Each benchmark
   // weighs the same whatever its duration, and twice as slow costs the same everywhere.
   const score = Object.fromEntries(langs.map(([l]) => [l, {log: 0, n: 0, slow: 0}]));
-  ranked.forEach(c => {
+  ranked.forEach((c, i) => {
     const measured = Object.values(c).filter(x => x.rank > 0);
     if (!measured.length) return;
     const best = Math.min(...measured.map(x => x.v));
     langs.forEach(([l]) => {
       const x = c[l];
       if (x && x.rank > 0) { score[l].log += Math.log(x.v / best); score[l].n++; }
-      else if (x && x.slow && state.met !== 'mem' && D.maxTime) { score[l].log += Math.log(Math.max(D.maxTime / best, 1)); score[l].n++; score[l].slow++; }
+      else if (x && x.slow && state.met !== 'mem' && rowMax(rows[i])) { score[l].log += Math.log(Math.max(rowMax(rows[i]) / best, 1)); score[l].n++; score[l].slow++; }
     });
   });
   const scored = langs.filter(([l]) => score[l].n).map(([l, name]) => ({l, name, g: Math.exp(score[l].log / score[l].n), cnt: score[l].n, slow: score[l].slow})).sort((a, b) => a.g - b.g);
@@ -337,7 +339,7 @@ function render() {
   // place), 1st, 2nd and 3rd, and "last" for the worst score unless every score is equal.
   const shownG = [...new Set(scored.map(x => fmtG(x)))];
   document.getElementById('pod').innerHTML = scored.map(x => {
-    const tip = `${x.name} : ${fmtG(x, 3)} sur ${x.cnt} benchmark${x.cnt > 1 ? 's' : ''}` + (x.slow ? `, dont ${x.slow} non mesuré${x.slow > 1 ? 's' : ''} (échec ou plus de ${D.maxTime} s), compté${x.slow > 1 ? 's' : ''} ${D.maxTime} s : score minimal` : '');
+    const tip = `${x.name} : ${fmtG(x, 3)} sur ${x.cnt} benchmark${x.cnt > 1 ? 's' : ''}` + (x.slow ? `, dont ${x.slow} non mesuré${x.slow > 1 ? 's' : ''} (échec ou au-delà de MAX_TIME), compté${x.slow > 1 ? 's' : ''} MAX_TIME, 30 fois le temps de la référence : score minimal` : '');
     const place = shownG.indexOf(fmtG(x)) + 1;
     const cls = place === 1 ? 'c1' : place === shownG.length ? 'cl' : place === 2 ? 'c2' : place === 3 ? 'c3' : 'c0';
     return `<div class="r" title="${esc(tip)}"><span>${esc(x.name)}</span><div class="bar"><i class="${cls}" style="width:${(100 / x.g).toFixed(2)}%"></i></div><span class="n">${x.slow ? '≥ ' : ''}${fmtG(x)}</span></div>`;
@@ -349,7 +351,7 @@ function render() {
       const x = c[l];
       if (!x) return '<td><span class="dash">—</span></td>';
       if (x.excluded) return `<td title="${esc(x.excluded.join(' · '))}">Écarté</td>`;
-      if (x.slow) return `<td title="${esc(x.names.join('\n'))}"><span class="chip ${x.cls}">${x.failed ? 'Échec' : `&gt; ${D.maxTime} s`}</span></td>`;
+      if (x.slow) return `<td title="${esc(x.names.join('\n'))}"><span class="chip ${x.cls}">${x.failed ? 'Échec' : `&gt; ${rowMax(r)} s`}</span></td>`;
       const p = x.p, tip = `${p.name} · ${p.wall.toFixed(3)} s réel · ${p.cpu.toFixed(3)} s CPU · ${p.mem.toFixed(1)} Mio` + (p.failed ? ` · ${p.failed}/${p.runs} exécutions en échec` : '') + (p.note ? `\n† ${p.note}` : '');
       return `<td title="${esc(tip)}"><span class="${x.cls ? 'chip ' + x.cls : 'plain'}">${m.fmt(x.v)}${p.failed ? ' *' : ''}${p.note ? ' †' : ''}</span></td>`;
     }).join('');
@@ -365,7 +367,7 @@ function render() {
       const stCell = ([text, tip]) => `<td class="st"${tip && tip !== text ? ` title="${esc(tip)}"` : ''}>${esc(text)}</td>`;
       det = `<tr class="det"><td colspan="${langs.length + 1}"><table><thead><tr><th>Programme</th><th>Temps réel</th><th>Temps CPU</th><th>Mémoire</th><th title="Part du temps CPU passée dans des bibliothèques écrites dans un autre langage (perf, make foreign) ; au-delà de ${FOREIGN_MAX} %, hors classement">Libs ext.</th><th>Exécutions</th><th></th><th class="st">Statut</th></tr></thead><tbody>${
         ps.map(p => { const st = status(p); return `<tr${st[0] ? ' class="excl"' : ''}><td>${progName(p)}${p.note ? ` <span class="tip" title="${esc(p.note)}">†</span>` : ''}</td><td>${p.wall.toFixed(3)} s</td><td>${p.cpu.toFixed(3)} s</td><td>${p.mem.toFixed(1)} Mio</td><td${p.foreign ? ` title="${esc(foreignTip(p.foreign))}"` : ''}>${p.foreign ? p.foreign.pct.toFixed(1) + ' %' : '–'}</td><td>${p.runs - p.failed}/${p.runs}</td><td>${srcLink(p)}</td>${stCell(st)}</tr>`; }).join('')
-      }${r.slow.map(s => `<tr class="excl"><td>${esc(s.name)}</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>${srcLink(s)}</td>${stCell([s.failed ? `échec (${failText(s.failed)}) : non mesuré, compté ${D.maxTime} s` : `plus de ${D.maxTime} s : non mesuré, compté ${D.maxTime} s`, ''])}</tr>`).join('')}</tbody></table></td></tr>`;
+      }${r.slow.map(s => `<tr class="excl"><td>${esc(s.name)}</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>${srcLink(s)}</td>${stCell([s.failed ? `échec (${failText(s.failed)}) : non mesuré, compté ${rowMax(r)} s` : `plus de ${rowMax(r)} s : non mesuré, compté ${rowMax(r)} s`, ''])}</tr>`).join('')}</tbody></table></td></tr>`;
     }
     return `<tr class="row" tabindex="0" data-k="${esc(key)}" aria-expanded="${open}"><td><b>${esc(r.algo)}</b><small>${esc(r.size)}${r.stdoutSha256 ? ' · sortie vérifiée' : ''}</small></td>${tds}</tr>${det}`;
   }).join('');

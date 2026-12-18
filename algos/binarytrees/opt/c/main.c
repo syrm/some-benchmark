@@ -7,9 +7,8 @@
  * - 7, arenas: each thread allocates its nodes in its own obstack of the glibc, whose first chunk
  *   holds a stretch tree, and frees each tree at once, obstack_free back to its root; the long-lived
  *   tree stays at the bottom of the main thread's obstack. The chunks are given back at exit.
- * T = BENCH_CPU, else the number of logical processors. Without the glibc (macOS) there is no
- * obstack: for local checks only, a stand-in allocates each node with malloc and frees each tree
- * node by node. */
+ * T = BENCH_CPU, else the number of logical processors. */
+#include <obstack.h>
 #include <pthread.h>
 #include <stdatomic.h>
 #include <stdio.h>
@@ -20,24 +19,8 @@ typedef struct Node {
     struct Node *left, *right;
 } Node;
 
-#if __has_include(<obstack.h>)
-#include <obstack.h>
 #define obstack_chunk_alloc malloc
 #define obstack_chunk_free free
-#else
-struct obstack {
-    char unused;
-};
-#define obstack_begin(ob, size) ((void)(ob), (void)(size))
-#define obstack_alloc(ob, size) ((void)(ob), malloc(size))
-static void obstack_free(struct obstack *ob, Node *t) {
-    if (t->left) {
-        obstack_free(ob, t->left);
-        obstack_free(ob, t->right);
-    }
-    free(t);
-}
-#endif
 
 static Node *make(struct obstack *ob, int d) {
     Node *n = obstack_alloc(ob, sizeof *n);

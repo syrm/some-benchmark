@@ -49,7 +49,8 @@ e.g. '^(tenor|rust-7)$'), HYPERFINE_OPTS (default '--runs 5'), JAVA_OPTS, TENORC
 tenorc), BENCH_CPU (threads of every program, see below), BENCH_PIN (0: no pinning), TABLE
 (multi, single, opt, eco-multi or eco-single: only that table), ARGS_SINGLE (size of the
 single-thread and eco-single tables), ARGS_OPT
-(size of the optimized table), MAX_TIME (seconds, default 10: slower programs are left out of a
+(size of the optimized table), MAX_TIME (seconds; default: 30 times the trial of the reference
+program, run first, or 60 s without one, per table (SPEC §9.1): slower programs are left out of a
 table), CALIBRATE_MS (default 1000: wall time calibrate aims at for the fastest program of a
 table), BENCH_EXPECTED (a file: the output every program of bench must print),
 FORCE (1: build every program and measure every table again, even those up to date: by default a
@@ -63,7 +64,9 @@ BENCH_CPU=N: every multithreaded program reads BENCH_CPU in place of its process
 runtimes get the same number (OMP_NUM_THREADS, RAYON_NUM_THREADS, GOMAXPROCS, TOKIO_WORKER_THREADS,
 DOTNET_PROCESSOR_COUNT, -XX:ActiveProcessorCount), and the programs run pinned to N physical cores
 (one logical CPU per core, core 0 left to the system when possible; Linux, taskset). Results then
-go to ALGO/bin/results-{multi,single,opt,eco-multi,eco-single}-cpuN.{md,json}.
+go to ALGO/bin/results-{multi,single,opt,eco-multi,eco-single}-cpuN.{md,json}. The single and
+eco-single tables, and every table of threadring, run on one thread and one core (SPEC §7), still
+under the name -cpuN; their .env records the threads used.
 `
 
 // exitError ends bench with an exit status, after its message (none when empty).

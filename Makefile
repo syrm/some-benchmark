@@ -15,7 +15,7 @@
 #                                   programs of ALGO/multi/, those of ALGO/single/ on a smaller
 #                                   size, those of ALGO/opt/, then ALGO/eco-multi/ on the multi
 #                                   size and ALGO/eco-single/ on the single one (sizes in
-#                                   bench-sizes.txt); implementations slower than MAX_TIME (10 s)
+#                                   bench-sizes.txt); implementations slower than MAX_TIME (30 x the reference)
 #                                   are left out
 #   make bench-all ALGO=fasta       make bench, then make foreign (share of libraries of other
 #                                   languages, perf) on the same algorithm and tables (TABLE)
@@ -32,8 +32,8 @@
 #                                   ARGS: size of the multi-thread and eco-multi tables (knucleotide/
 #                                   regexredux/revcomp: size of the fasta input), ARGS_SINGLE: of the
 #                                   single and eco-single ones
-#   make bench ALGO=fasta BENCH_CPU=4   every program on 4 threads, pinned to 4 physical cores
-#                                   (default 8; BENCH_CPU= for no limit, all processors)
+#   make bench ALGO=fasta BENCH_CPU=4   multi, opt and eco-multi programs on 4 threads, pinned to 4 physical cores
+#                                   (default 8; single, eco-single and threadring: 1, SPEC §7; BENCH_CPU= for no limit)
 #                                   (BENCH_PIN=0: no pinning); results in bin/results-multi-cpu4.md
 #   make calibrate [ALGO=fasta]     recompute the sizes of bench-sizes.txt on this machine (the optimized table takes the size of the multi-thread one, or of the single-thread one without a multi table; the eco tables reuse the multi and single sizes)
 #   make check-size ALGO=fasta SIZE=25000000 EXPECTED=out.txt

@@ -135,8 +135,9 @@ func (a *Algo) Programs(lang string, sel Selection) []Program {
 	return out
 }
 
-// libraryDirs lists the subfolders of dir when it holds no file of its own (hidden entries aside):
-// the programs of a cell with several libraries. Otherwise nil: dir is a program.
+// libraryDirs lists the subfolders of dir when it holds no file of its own (hidden entries and build
+// outputs aside, as in build's fingerprint: target/, bin/): the programs of a cell with several
+// libraries. Otherwise nil: dir is a program.
 func libraryDirs(dir string) []string {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
@@ -145,7 +146,7 @@ func libraryDirs(dir string) []string {
 	var libs []string
 	for _, e := range entries {
 		switch {
-		case strings.HasPrefix(e.Name(), "."):
+		case strings.HasPrefix(e.Name(), "."), e.IsDir() && (e.Name() == "target" || e.Name() == "bin"):
 		case !e.IsDir():
 			return nil
 		default:

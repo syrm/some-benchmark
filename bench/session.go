@@ -7,7 +7,10 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
+	"strconv"
 	"strings"
+	"time"
 
 	"somebenchmark/bench/internal/proc"
 	"somebenchmark/bench/internal/suite"
@@ -139,12 +142,54 @@ func (s *session) fastaInput(n string) (string, error) {
 	return file, os.Rename(file+".tmp", file)
 }
 
-// timed runs a program once on a workload, pinned and limited to MAX_TIME, with its output written
-// to out (nil: discarded). It returns its wall time in ms and its exit status (proc.TimedOut: it
-// exceeded MAX_TIME).
-func (s *session) timed(r suite.Run, w workload, out io.Writer) (int64, int) {
-	elapsed, code := proc.Run(append(append([]string{}, s.prefix...), r.Argv(w.args)...), w.input, out, s.timeout)
+// timed runs a program once on a workload, pinned and limited to limit, with its output written to
+// out (nil: discarded). It returns its wall time in ms and its exit status (proc.TimedOut: it
+// exceeded limit).
+func (s *session) timed(r suite.Run, w workload, out io.Writer, limit time.Duration) (int64, int) {
+	elapsed, code := proc.Run(append(append([]string{}, s.prefix...), r.Argv(w.args)...), w.input, out, limit)
 	return elapsed.Milliseconds(), code
+}
+
+// MAX_TIME of a table (SPEC §9.1), unless MAX_TIME is given: refFactor times the trial time of the
+// reference program, run first; noRefLimit for a table without reference, or whose reference fails
+// or exceeds it (it is also the limit of the reference's own trial).
+const (
+	refFactor  = 30
+	noRefLimit = 60 * time.Second
+)
+
+// referenceLabel is the label of the reference program of a table: Rust's (SPEC §2).
+func referenceLabel(table string) string {
+	switch table {
+	case "multi":
+		return "rust"
+	case "eco-multi":
+		return "rust-eco"
+	}
+	return "rust-" + table // rust-single, rust-opt, rust-eco-single
+}
+
+// maxTimeRule is MAX_TIME as given, or the rule of §9.1 when it is not: what a table's results
+// depend on, before its trial.
+func (s *session) maxTimeRule() string {
+	if s.maxTime != "" {
+		return s.maxTime
+	}
+	return strconv.Itoa(refFactor) + "x-reference"
+}
+
+// givenLimit is MAX_TIME as given, else noRefLimit: the limit of a run that sets no MAX_TIME of its
+// own (the reference's trial, calibrate).
+func (s *session) givenLimit() time.Duration {
+	if s.maxTime != "" {
+		return s.timeout
+	}
+	return noRefLimit
+}
+
+// seconds writes a limit in seconds, to the tenth.
+func seconds(d time.Duration) string {
+	return strconv.FormatFloat(d.Seconds(), 'f', 1, 64)
 }
 
 // expectedFile holds the SHA-256 of the standard output of an algorithm at each benchmark size, one
@@ -187,6 +232,7 @@ type trial struct {
 	slow     []string    // slower than MAX_TIME
 	failed   []string    // "LABEL<tab>reason": an error, or another output than the reference
 	hash     string      // the reference output; empty: none
+	maxTime  string      // MAX_TIME of the table, in seconds
 }
 
 // trials runs each program of a table once on a workload, in the directory tmp. Without a
@@ -206,6 +252,12 @@ func (s *session) trials(table string, w workload, tmp string) (*trial, error) {
 	if err != nil {
 		return nil, err
 	}
+	// The reference first: its trial time sets MAX_TIME for the others.
+	ref0 := referenceLabel(table)
+	if i := slices.IndexFunc(runs, func(r suite.Run) bool { return r.Label == ref0 }); i > 0 {
+		runs = append(append([]suite.Run{runs[i]}, runs[:i]...), runs[i+1:]...)
+	}
+	limit := s.givenLimit()
 	var ran []suite.Run
 	hashOf, count := map[string]string{}, map[string]int{}
 	outFile := filepath.Join(tmp, "trial.out")
@@ -215,8 +267,11 @@ func (s *session) trials(table string, w workload, tmp string) (*trial, error) {
 		if err != nil {
 			return nil, err
 		}
-		_, code := s.timed(r, w, out)
+		ms, code := s.timed(r, w, out, limit)
 		out.Close()
+		if s.maxTime == "" && r.Label == ref0 && code == 0 {
+			limit = refFactor * time.Duration(ms) * time.Millisecond
+		}
 		switch {
 		case code == proc.TimedOut:
 			t.slow = append(t.slow, r.Label)
@@ -232,6 +287,7 @@ func (s *session) trials(table string, w workload, tmp string) (*trial, error) {
 			ran = append(ran, r)
 		}
 	}
+	t.maxTime = seconds(limit)
 	if len(ran) == 0 {
 		return t, nil
 	}

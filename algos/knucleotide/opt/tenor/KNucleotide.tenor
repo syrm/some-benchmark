@@ -1,0 +1,307 @@
+// k-nucleotide, opt table (SPEC.md, section 5.4 and annex A.7): the algorithm and the hash table of
+// the single table, with family 1 of section 5.4, standard threads with a free split: the positions
+// of each of the 7 tables (the frequencies of k = 1 and 2, then the 5 motifs) are cut into
+// BENCH_CPU contiguous blocks, each counted into its own table. BENCH_CPU Threads take the
+// 7 x BENCH_CPU blocks one by one from an atomic counter (AtomicInt64), the largest k first. The
+// thread that finishes the last block of a table adds the occupied slots of its blocks
+// 1..BENCH_CPU-1, in slot order, into block 0 (as the multi table does) and writes its lines into
+// its own buffer, while the other threads go on counting; the buffers are printed in order at the
+// end. The sequence THREE is read from standard input, each letter converted once to a code 0-3;
+// the key of every k-mer is recomputed at each position by a loop of k (key * 4 + code, 64 bits).
+// The hash table is the one the annex imposes, written here: open addressing, uint64 keys and
+// uint32 counts in two arrays, capacity 1024 at first, multiplicative hash, linear probing, doubled
+// when more than half full. The frequencies are rounded from their exact binary value
+// (BigDecimal.fromExact, SPEC.md §4.7).
+
+import tenor.io.IOException;
+import tenor.math.BigDecimal;
+import tenor.math.Numbers;
+import tenor.math.RoundingMode;
+import tenor.util.Arrays;
+import tenor.util.Comparator;
+import tenor.util.concurrent.AtomicInt64;
+
+public class KNucleotide {
+    /**
+     * The hash table of the annex. A slot is empty when its count is 0: every key held has been
+     * counted at least once.
+     */
+    static final class Table {
+        uint64[] keys;
+        uint32[] counts;
+        int32 bits;
+        uint64 size;
+
+        Table(int32 bits) {
+            this.bits = bits;
+            this.keys = new uint64[((uint64) 1) << bits];
+            this.counts = new uint32[((uint64) 1) << bits];
+        }
+
+        uint64 slot(uint64 key) {
+            return (key * 0x9E3779B97F4A7C15) >> (64 - bits);
+        }
+
+        void add(uint64 key, uint32 n) {
+            uint64 wrap = counts.length - 1;
+            uint64 i = slot(key);
+            while (counts[i] != 0) {
+                if (keys[i] == key) {
+                    counts[i] = counts[i] + n;
+                    return;
+                }
+                i = (i + 1) & wrap;
+            }
+            keys[i] = key;
+            counts[i] = n;
+            size = size + 1;
+            if (size * 2 > wrap + 1) {
+                // more than half full: double, reinsert every entry in slot order
+                uint64[] oldKeys = keys;
+                uint32[] oldCounts = counts;
+                bits = bits + 1;
+                size = 0;
+                keys = new uint64[((uint64) 1) << bits];
+                counts = new uint32[((uint64) 1) << bits];
+                for (uint64 j = 0; j < oldCounts.length; j = j + 1) {
+                    if (oldCounts[j] != 0) {
+                        add(oldKeys[j], oldCounts[j]);
+                    }
+                }
+            }
+        }
+
+        uint32 get(uint64 key) {
+            uint64 wrap = counts.length - 1;
+            uint64 i = slot(key);
+            while (counts[i] != 0) {
+                if (keys[i] == key) {
+                    return counts[i];
+                }
+                i = (i + 1) & wrap;
+            }
+            return 0;
+        }
+
+        /** Adds the occupied slots of other, in slot order. */
+        void addAll(Table other) {
+            for (uint64 j = 0; j < other.counts.length; j = j + 1) {
+                if (other.counts[j] != 0) {
+                    add(other.keys[j], other.counts[j]);
+                }
+            }
+        }
+    }
+
+    static final class Entry {
+        final uint64 key;
+        final uint32 count;
+
+        Entry(uint64 key, uint32 count) {
+            this.key = key;
+            this.count = count;
+        }
+    }
+
+    /** Decreasing count, then increasing key (alphabetical order). */
+    static final class ByCount implements Comparator<Entry> {
+        public int32 compare(Entry a, Entry b) {
+            if (a.count != b.count) {
+                return a.count > b.count ? -1 : 1;
+            }
+            return a.key < b.key ? -1 : (a.key > b.key ? 1 : 0);
+        }
+    }
+
+    static uint8 code(uint8 c) {
+        if (c == 65 or c == 97) {
+            return 0;
+        }
+        if (c == 67 or c == 99) {
+            return 1;
+        }
+        if (c == 71 or c == 103) {
+            return 2;
+        }
+        if (c == 84 or c == 116) {
+            return 3;
+        }
+        throw new IllegalArgumentException("not a nucleotide: " + c);
+    }
+
+    static void count(uint8[] seq, int32 k, uint64 first, uint64 last, Table table) {
+        for (uint64 i = first; i < last; i = i + 1) {
+            uint64 key = 0;
+            for (uint64 j = i; j < i + (uint64) k; j = j + 1) {
+                key = key * 4 + (uint64) seq[j];
+            }
+            table.add(key, 1);
+        }
+    }
+
+    static uint64 positions(uint8[] seq, int32 k) {
+        return seq.length + 1 > (uint64) k ? seq.length - (uint64) k + 1 : 0;
+    }
+
+    // x with 3 decimals, rounded half to even from its exact binary value (SPEC.md §4.7).
+    static String format3(fp64 x) {
+        return BigDecimal.fromExact(x).setScale(3, RoundingMode.HALF_EVEN).toPlainString();
+    }
+
+    static void frequencies(StringBuilder out, Table table, uint64 total, int32 k) {
+        Entry[] entries = new Entry[table.size];
+        uint64 n = 0;
+        for (uint64 j = 0; j < table.counts.length; j = j + 1) {
+            if (table.counts[j] != 0) {
+                entries[n] = new Entry(table.keys[j], table.counts[j]);
+                n = n + 1;
+            }
+        }
+        Arrays.sort(entries, new ByCount());
+        String letters = "ACGT";
+        for (Entry e : entries) {
+            for (int32 j = 0; j < k; j = j + 1) {
+                out.append(letters.charAt((uint64) ((e.key >> (2 * (k - 1 - j))) & 3)));
+            }
+            out.append(' ').append(format3((100.0 * (fp64) e.count) / (fp64) total)).append('\n');
+        }
+        out.append('\n');
+    }
+
+    static void occurrences(StringBuilder out, Table table, String motif) {
+        uint8[] m = motif.toUtf8();
+        uint64 key = 0;
+        for (uint64 j = 0; j < m.length; j = j + 1) {
+            key = key * 4 + (uint64) code(m[j]);
+        }
+        out.append(table.get(key)).append('\t').append(motif).append('\t').append(table.size).append('\n');
+    }
+
+    /** The lines after the one that starts with ">THREE", up to the next '>' line, as codes 0-3. */
+    static uint8[] readSequence() throws IOException {
+        uint8[] input = System.in.readAllBytes();
+        uint8[] three = ">THREE".toUtf8();
+        uint8[] seq = new uint8[input.length];
+        uint64 len = 0;
+        boolean inside = false;
+        uint64 start = 0;
+        while (start < input.length) {
+            uint64 end = start;
+            while (end < input.length and input[end] != 10) {
+                end = end + 1;
+            }
+            if (input[start] == 62) {
+                if (inside) {
+                    break;
+                }
+                inside = end - start >= three.length;
+                for (uint64 i = 0; inside and i < three.length; i = i + 1) {
+                    inside = input[start + i] == three[i];
+                }
+            } else if (inside) {
+                for (uint64 i = start; i < end; i = i + 1) {
+                    seq[len] = code(input[i]);
+                    len = len + 1;
+                }
+            }
+            start = end + 1;
+        }
+        return Arrays.copyOf(seq, len);
+    }
+
+    /** BENCH_CPU when it holds a positive number, else the logical processors available. */
+    static int32 threads() {
+        String value = System.getenv("BENCH_CPU");
+        if (value != None and (not value.isEmpty())) {
+            try {
+                int64 t = Numbers.parseInt64(value);
+                if (t > 0) {
+                    return (int32) t;
+                }
+            } catch (NumberFormatException e) {
+            }
+        }
+        return (int32) Runtime.getRuntime().availableProcessors();
+    }
+
+    /** The 7 tables in output order, with their length k. */
+    static final String[] MOTIFS = ["GGT", "GGTA", "GGTATT", "GGTATTTTAATT", "GGTATTTTAATTTATAGT"];
+    static final int32[] TASK_K = [1, 2, 3, 4, 6, 12, 18];
+
+    /** Takes blocks until none is left; the thread finishing a table's last block merges and prints it. */
+    static final class Worker implements Runnable {
+        final uint8[] seq;
+        final int32 nt;
+        final Table[] blocks;
+        final AtomicInt64[] left;
+        final StringBuilder[] texts;
+        final AtomicInt64 next;
+
+        Worker(uint8[] seq, int32 nt, Table[] blocks, AtomicInt64[] left, StringBuilder[] texts, AtomicInt64 next) {
+            this.seq = seq;
+            this.nt = nt;
+            this.blocks = blocks;
+            this.left = left;
+            this.texts = texts;
+            this.next = next;
+        }
+
+        public void run() {
+            while (true) {
+                int64 n = next.addAndGet(1) - 1;
+                if (n >= 7 * (int64) nt) {
+                    return;
+                }
+                int32 task = 6 - (int32) (n / (int64) nt);
+                int32 b = (int32) (n % (int64) nt);
+                int32 k = TASK_K[task];
+                uint64 p = positions(seq, k);
+                Table table = new Table(10);
+                count(seq, k, p * (uint64) b / (uint64) nt, p * (uint64) (b + 1) / (uint64) nt, table);
+                blocks[task * nt + b] = table;
+                // The thread whose decrement reaches 0 sees the tables stored by the others.
+                if (left[task].addAndGet(-1) > 0) {
+                    continue;
+                }
+                table = blocks[task * nt];
+                for (int32 o = 1; o < nt; o = o + 1) {
+                    table.addAll(blocks[task * nt + o]);
+                }
+                StringBuilder out = new StringBuilder();
+                if (task < 2) {
+                    frequencies(out, table, p, k);
+                } else {
+                    occurrences(out, table, MOTIFS[task - 2]);
+                }
+                texts[task] = out;
+            }
+        }
+    }
+
+    public static void main(String[] args) throws IOException, InterruptedException {
+        int32 nt = threads();
+        uint8[] seq = readSequence();
+        // Block b of table task is blocks[task * nt + b], until the last block of the table merges them.
+        Table[] blocks = new Table[7 * (uint64) nt];
+        AtomicInt64[] left = new AtomicInt64[7];
+        for (int32 task = 0; task < 7; task = task + 1) {
+            left[task] = new AtomicInt64(nt);
+        }
+        StringBuilder[] texts = new StringBuilder[7];
+        AtomicInt64 next = new AtomicInt64(0);
+        Thread[] running = new Thread[(uint64) nt];
+        for (int32 t = 0; t < nt; t = t + 1) {
+            running[t] = new Thread(new Worker(seq, nt, blocks, left, texts, next));
+            running[t].start();
+        }
+        for (int32 t = 0; t < nt; t = t + 1) {
+            running[t].join();
+        }
+        StringBuilder out = new StringBuilder();
+        for (StringBuilder text : texts) {
+            out.append(text.toString());
+        }
+        System.out.print(out.toString());
+        System.out.flush();
+    }
+}

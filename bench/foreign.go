@@ -69,7 +69,7 @@ func (s *session) foreignFingerprints() map[string]string {
 }
 
 // leftOut marks in foreign-fp.json a program that failed or exceeded MAX_TIME under perf: it is
-// not tried again (10 s each time) until something changes.
+// not tried again (MAX_TIME each time) until something changes.
 const leftOut = "left-out:"
 
 func writeJSON(path string, v any) error {
@@ -89,6 +89,9 @@ func (s *session) foreignTable(lines *bytes.Buffer, fps map[string]string, table
 	if err != nil {
 		return err
 	}
+	if err := s.tableCPU(s.algo.Name, table); err != nil {
+		return err
+	}
 	ui.Log("== foreign %s, %s (%s%s)", s.algo.Name, table, w.desc, s.cpuDesc)
 	data, err := os.CreateTemp(s.algo.Bin, ".perf.")
 	if err != nil {
@@ -96,6 +99,7 @@ func (s *session) foreignTable(lines *bytes.Buffer, fps map[string]string, table
 	}
 	data.Close()
 	defer os.Remove(data.Name())
+	limit := s.tableMaxTime(table) // MAX_TIME of the table, as its last bench set it
 	runs, err := s.runs(table)
 	if err != nil {
 		return err
@@ -103,7 +107,7 @@ func (s *session) foreignTable(lines *bytes.Buffer, fps map[string]string, table
 	for _, r := range runs {
 		build, _ := os.ReadFile(filepath.Join(s.algo.Bin, r.Label+".fp"))
 		sum := sha256.Sum256(fmt.Appendf(nil, "%s\n%s\n%q %q %q\n%q %s\n%s", strings.TrimSpace(string(build)), r.Command,
-			w.args, w.input, w.desc, s.prefix, s.maxTime, foreign.Rules()))
+			w.args, w.input, w.desc, s.prefix, limit, foreign.Rules()))
 		fp := hex.EncodeToString(sum[:])
 		if !s.force && (fps[r.Label] == fp || fps[r.Label] == leftOut+fp) {
 			ui.Log("%s%s: à jour%s", ui.Dim, r.Label, ui.Reset)
@@ -118,7 +122,7 @@ func (s *session) foreignTable(lines *bytes.Buffer, fps map[string]string, table
 			}
 		}
 		perf := append([]string{"record", "-q", "-F", "2999", "-o", data.Name(), "--"}, s.prefix...)
-		perf = append(append(perf, "timeout", s.maxTime), argv...)
+		perf = append(append(perf, "timeout", limit), argv...)
 		in, err := os.Open(w.input)
 		if err != nil {
 			return err
@@ -128,7 +132,7 @@ func (s *session) foreignTable(lines *bytes.Buffer, fps map[string]string, table
 		err = cmd.Run()
 		in.Close()
 		if err != nil {
-			ui.Log("%s%s: left out (failed or slower than %ss)%s", ui.Yellow, r.Label, s.maxTime, ui.Reset)
+			ui.Log("%s%s: left out (failed or slower than %ss)%s", ui.Yellow, r.Label, limit, ui.Reset)
 			fps[r.Label] = leftOut + fp
 			continue
 		}
