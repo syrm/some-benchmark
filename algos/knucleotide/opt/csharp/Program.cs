@@ -1,18 +1,22 @@
-// k-nucleotide, opt table (SPEC.md, section 5.4 and annex A.7): the algorithm and the hash table of
-// the single table, with family 1 of section 5.4, standard threads with a free split: the positions
-// of each of the 7 tables (the frequencies of k = 1 and 2, then the 5 motifs) are cut into
-// BENCH_CPU contiguous blocks, each counted into its own table. BENCH_CPU threads take the
-// 7 x BENCH_CPU blocks one by one from an atomic counter (Interlocked), the largest k first. The
-// thread that finishes the last block of a table adds the occupied slots of its blocks
-// 1..BENCH_CPU-1, in slot order, into block 0 (as the multi table does) and writes its lines into
-// its own buffer, while the other threads go on counting; the buffers are printed in order at the
-// end. The table already holds its keys and counts in arrays of integers, unboxed (families 3
-// and 6); C# has no standard arena (family 7).
-// The sequence THREE is read from standard input, each letter converted once to a code 0-3; the
-// key of every k-mer is recomputed at each position by a loop of k (key * 4 + code, 64 bits). The
-// hash table is the one the annex imposes, written here: open addressing, ulong keys and uint
-// counts in two arrays, capacity 1024 at first, multiplicative hash, linear probing, doubled when
-// more than half full.
+// k-nucleotide, opt table (SPEC.md §5.4, annex A.7): a copy of the multi program, as §5.4
+// allows when no family gains 3 %; the trials and their measurements are in JOURNAL.md. The
+// 7 tables cut into blocks of positions taken one by one from an atomic counter, largest k
+// first, each table summed by the thread that counted its last block (family 1), took 0.997
+// × the multi's time on the bench machine. The table already holds its keys and counts in
+// arrays of integers, unboxed (families 3 and 6); AggressiveInlining on Code(byte) (family 4)
+// gained 0.4 %, the JIT already inlined it; C# has no standard arena (family 7). The multi's
+// description follows.
+//
+// k-nucleotide, multi table (SPEC.md, annex A.7): the algorithm of the single table, whose count of
+// each length k is split into T = BENCH_CPU contiguous blocks of positions, one Thread per block
+// (created then joined for every k), each counting into its own table; the main thread then adds
+// the occupied slots of tables 1..T-1, in slot order, into table 0. The sequence THREE is read from
+// standard input, each letter converted once to a code 0-3; the key of every k-mer is recomputed at
+// each position by a loop of k (key * 4 + code, 64 bits). The hash table is the one the annex
+// imposes, written here: open addressing, ulong keys and uint counts in two arrays, capacity 1024
+// at first, multiplicative hash, linear probing, doubled when more than half full. Prints the
+// frequencies of the 1-mers and 2-mers, then for each of 5 motifs its count and the number of keys
+// of its table.
 
 using System.Globalization;
 using System.Text;
@@ -96,13 +100,43 @@ public static class Program
         }
     }
 
-    static void Frequencies(StringBuilder output, Table table, int length, int k)
+    static int Threads() =>
+        int.TryParse(Environment.GetEnvironmentVariable("BENCH_CPU"), out int t) && t > 0 ? t : Environment.ProcessorCount;
+
+    static Table TableOf(byte[] seq, int k, int nt)
     {
+        long positions = Math.Max(seq.Length - k + 1, 0);
+        var tables = new Table[nt];
+        var threads = new Thread[nt];
+        for (int t = 0; t < nt; t++)
+        {
+            int b = t, first = (int)(positions * t / nt), last = (int)(positions * (t + 1) / nt);
+            threads[t] = new Thread(() =>
+            {
+                var table = new Table(10);
+                Count(seq, k, first, last, table);
+                tables[b] = table;
+            });
+            threads[t].Start();
+        }
+        foreach (var thread in threads) thread.Join();
+        for (int t = 1; t < nt; t++)
+        {
+            var other = tables[t];
+            for (int j = 0; j < other.Counts.Length; j++)
+                if (other.Counts[j] != 0) tables[0].Add(other.Keys[j], other.Counts[j]);
+        }
+        return tables[0];
+    }
+
+    static void Frequencies(StringBuilder output, byte[] seq, int k, int nt)
+    {
+        var table = TableOf(seq, k, nt);
         var entries = new List<(ulong Key, uint Value)>(table.Size);
         for (int j = 0; j < table.Counts.Length; j++)
             if (table.Counts[j] != 0) entries.Add((table.Keys[j], table.Counts[j]));
         entries.Sort((a, b) => a.Value != b.Value ? b.Value.CompareTo(a.Value) : a.Key.CompareTo(b.Key));
-        double total = Math.Max(length - k + 1, 0);
+        double total = Math.Max(seq.Length - k + 1, 0);
         foreach (var e in entries)
         {
             for (int j = 0; j < k; j++) output.Append("ACGT"[(int)((e.Key >> (2 * (k - 1 - j))) & 3)]);
@@ -112,62 +146,12 @@ public static class Program
         output.Append('\n');
     }
 
-    static void Occurrences(StringBuilder output, Table table, string motif)
+    static void Occurrences(StringBuilder output, byte[] seq, string motif, int nt)
     {
+        var table = TableOf(seq, motif.Length, nt);
         ulong key = 0;
         foreach (char c in motif) key = key * 4 + Code((byte)c);
         output.Append(table.Get(key)).Append('\t').Append(motif).Append('\t').Append(table.Size).Append('\n');
-    }
-
-    static int Threads() =>
-        int.TryParse(Environment.GetEnvironmentVariable("BENCH_CPU"), out int t) && t > 0 ? t : Environment.ProcessorCount;
-
-    // The 7 tables in output order, with their length k.
-    static readonly string[] Motifs = { "GGT", "GGTA", "GGTATT", "GGTATTTTAATT", "GGTATTTTAATTTATAGT" };
-    static readonly int[] TaskK = { 1, 2, 3, 4, 6, 12, 18 };
-
-    /// The lines of the 7 tables, in output order.
-    static StringBuilder[] Run(byte[] seq, int nt)
-    {
-        // Block b of table task is blocks[task * nt + b], until the last block of the table merges them.
-        var blocks = new Table[7 * nt];
-        var left = new int[7];
-        Array.Fill(left, nt);
-        var texts = new StringBuilder[7];
-        int next = -1;
-        var threads = new Thread[nt];
-        for (int t = 0; t < nt; t++)
-        {
-            threads[t] = new Thread(() =>
-            {
-                while (true)
-                {
-                    int n = Interlocked.Increment(ref next);
-                    if (n >= 7 * nt) break;
-                    int task = 6 - n / nt, b = n % nt, k = TaskK[task];
-                    long positions = Math.Max(seq.Length - k + 1, 0);
-                    var table = new Table(10);
-                    Count(seq, k, (int)(positions * b / nt), (int)(positions * (b + 1) / nt), table);
-                    blocks[task * nt + b] = table;
-                    // The thread whose decrement reaches 0 sees the tables stored by the others.
-                    if (Interlocked.Decrement(ref left[task]) > 0) continue;
-                    table = blocks[task * nt];
-                    for (int o = 1; o < nt; o++)
-                    {
-                        var other = blocks[task * nt + o];
-                        for (int j = 0; j < other.Counts.Length; j++)
-                            if (other.Counts[j] != 0) table.Add(other.Keys[j], other.Counts[j]);
-                    }
-                    var output = new StringBuilder();
-                    if (task < 2) Frequencies(output, table, seq.Length, k);
-                    else Occurrences(output, table, Motifs[task - 2]);
-                    texts[task] = output;
-                }
-            });
-            threads[t].Start();
-        }
-        foreach (var thread in threads) thread.Join();
-        return texts;
     }
 
     /// The lines after the one that starts with ">THREE", up to the next '>' line, as codes 0-3.
@@ -205,7 +189,10 @@ public static class Program
         int nt = Threads();
         byte[] seq = ReadSequence();
         var output = new StringBuilder();
-        foreach (StringBuilder text in Run(seq, nt)) output.Append(text);
+        Frequencies(output, seq, 1, nt);
+        Frequencies(output, seq, 2, nt);
+        foreach (string motif in new[] { "GGT", "GGTA", "GGTATT", "GGTATTTTAATT", "GGTATTTTAATTTATAGT" })
+            Occurrences(output, seq, motif, nt);
         byte[] bytes = Encoding.ASCII.GetBytes(output.ToString());
         using var stdout = Console.OpenStandardOutput();
         stdout.Write(bytes, 0, bytes.Length);

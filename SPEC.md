@@ -60,7 +60,7 @@ Un algorithme n'a que les tableaux qui ont un sens pour lui :
 | binarytrees, fannkuchredux, fasta, mandelbrot, nbody, revcomp, spectralnorm | oui | non | Aucune bibliothèque ne fait le cœur : le résultat serait celui du langage pur. |
 | knucleotide, bignums, pidigits, jsonparse, jsonserialize | oui, cœur écrit à la main | oui | Le cœur est petit et spécifiable, et une bibliothèque le fait couramment. |
 | regexredux, zstd | non | oui | Moteur regex et codec trop gros pour être spécifiés et réécrits équitablement. |
-| threadring, virtualthreads | oui, sans C, Rust ni Zig | oui | Le coût d'une tâche légère : celles du langage d'un côté, des bibliothèques de concurrence de l'autre. Hors score (§10). |
+| threadring, virtualthreads | oui, sans C, Rust ni Zig | oui | Le coût d'une tâche légère : celles du langage d'un côté, des bibliothèques de concurrence de l'autre. Hors score en langage pur, score propre en eco-multi (§10). |
 
 Les cinq tableaux d'un algorithme partagent la même référence : tous les programmes d'un
 algorithme doivent produire la même sortie à l'octet près.
@@ -120,8 +120,16 @@ n'est permise que pour la plomberie :
 | Tâches légères du langage ou de son runtime (goroutines, threads virtuels de Java, `async` de C#, `VirtualThread` de Tenor) | |
 
 Aucune bibliothèque tierce n'est permise. Un langage qui n'a pas de tâches légères dans son
-langage ou son runtime (C, Zig, Rust) est absent des tableaux qui en mesurent le coût
+langage ou son runtime (C, Zig, Rust, Nim) est absent des tableaux qui en mesurent le coût
 (threadring, virtualthreads) : des threads du noyau y mesureraient le noyau, pas le langage.
+
+**Une boucle d'événements n'est pas une tâche légère.** Une tâche légère est une tâche qu'un
+ordonnanceur suspend et reprend, avec sa pile ou son état propre, et que le runtime peut répartir
+sur ses threads porteurs. Une boucle d'événements (libevent, libev, libuv, `asyncdispatch` de Nim)
+n'appelle que des rappels, l'un après l'autre, sur un seul thread : elle n'est admise ni en
+threadring ni en virtualthreads, aux tableaux langage pur comme écosystème. Nim, dont la
+bibliothèque standard n'a que `asyncdispatch` et `std/coro` (instable, à activer par
+`-d:nimCoroutines`), est absent de ces deux algorithmes (décision du 2026-12-19, `JOURNAL.md`).
 
 ### 5.2 single
 
@@ -313,11 +321,12 @@ Règles complémentaires :
 
 - **eco-single** : un seul thread, y compris dans la bibliothèque (compression zstd sans workers,
   par exemple).
-- **eco-multi** : le découpage que fixe la section de l'algorithme (annexe A), avec les threads
-  standard du langage ; seule la bibliothèque du cœur change (§4, point 6). Les pools et API
-  parallèles (rayon, OpenMP, streams parallèles) n'y entrent pas : ils changeraient la façon de
-  distribuer les blocs, que le §4 fixe pour tous. En threadring et virtualthreads, la bibliothèque
-  de concurrence est le cœur lui-même (tokio en Rust).
+- **eco-multi** : les tâches légères seulement, threadring et virtualthreads, où la bibliothèque de
+  concurrence est le cœur lui-même (tokio en Rust). Les autres algorithmes n'y sont pas : il y faut
+  un travail qui se partage entre threads et dont une bibliothèque fait le cœur, ce qui ne laissait
+  que knucleotide et regexredux, retirés le 2026-12-20. knucleotide y refaisait le découpage du
+  multi avec la table standard ; regexredux n'y mesurait guère le parallélisme, sa tâche 0 (les
+  remplacements, 80 % du travail) restant sur un thread.
 
 ### 6.4 Bibliothèques retenues
 
@@ -340,7 +349,8 @@ case à plusieurs bibliothèques (niveau 3) a un programme par bibliothèque.
 | Table de hachage | C | uthash | 2 | 25 paquets sources (`Build-Depends`) ; 9 au suivant (Judy) |
 | Expressions régulières | Rust | `regex` | 2 | 1 572 M ; 369 M au suivant (`fancy-regex`) |
 | | Nim | `regex` (nim-regex) | 2 | 57 dépendants ; 2 au suivant (`nre`) |
-| Tâches légères | C | libevent, libev, libuv | 3 | 67, 47 et 43 dépendants |
+| Tâches légères | C | absent | 4 | relevé du 2026-12-20 : les plus utilisées, libevent (67 dépendants), libev (47) et libuv (43), sont des boucles d'événements, exclues (§5.1) ; aucune bibliothèque de coroutines à pile n'est dans Debian sid (libdill, libmill, libco, libaco, libtask, GNU Pth : 0 ; npth, 7 dépendants, tous de GnuPG, repose sur les threads du noyau) ; la primitive POSIX la plus proche, `ucontext`, demanderait un ordonnanceur et des canaux écrits à la main |
+| | Nim | absent | 4 | `asyncdispatch` est une boucle d'événements (§5.1) |
 | | Rust | tokio | 2 | 1 361 M ; 105 M au suivant (`async-std`) |
 | | Zig | absent | 4 | `std.Io.Evented` ne compile pas en 0.17.1 |
 | Zstandard | C | libzstd | 2 | 1 854 dépendants ; seule bibliothèque zstd en C |
@@ -434,9 +444,16 @@ Pour chaque tableau de chaque algorithme :
    threadring et virtualthreads ont une sortie qui se calcule sans faire le travail : leurs
    programmes sont aussi lancés à n/2, et écartés si ce temps dépasse les trois quarts du temps
    à n (faire le travail en prend à peu près la moitié).
-2. **Mesure** : une manche d'échauffement non comptée, puis N manches, N = 30 au moins :
+2. **Mesure** : une manche d'échauffement non comptée, puis N manches, N = 10 au moins :
    l'intervalle de confiance d'une médiane se lit sur les rangs des manches, et avec 10 manches il
-   va de la deuxième à l'avant-dernière (Hoefler et Belli, SC15). Une manche
+   va de la deuxième à l'avant-dernière, à 97,9 % (Hoefler et Belli, SC15). Sur le run de 30 manches
+   du 21 décembre 2026, une médiane sur 10 manches s'écarte de celle sur 30 de moins de 0,5 % pour
+   neuf programmes sur dix, et aucun ordre entre deux programmes ne s'inverse au-delà du seuil
+   d'égalité du §10 ; 30 manches coûtent trois fois plus pour un classement identique. **Pour le
+   moment, les runs se font à 5 manches** : aucun intervalle de rangs n'atteint alors 95 % (de la
+   plus rapide à la plus lente, il couvre 93,75 %), et le rapport ne publie pas l'intervalle du
+   temps d'un programme ; les ratios, les égalités et les scores gardent leur intervalle par
+   bootstrap (§10). Une manche
    lance une fois chaque programme admis, dans un ordre tiré au hasard à chaque manche : une dérive
    de la machine (température, fréquence) se répartit sur tous les programmes au lieu de pénaliser
    ceux mesurés en dernier. Chaque exécution est un nouveau processus, entrée standard redirigée
@@ -451,9 +468,10 @@ Pour chaque tableau de chaque algorithme :
    §10 absorbe.
 4. **Archivage** : chaque temps brut, la graine du tirage, les versions des toolchains et des
    bibliothèques du système, la description de la machine (§9.2) et le SHA-256 vérifié vont dans
-   `ALGO/bin/results-TABLE-cpuN.{md,json}`. Un tableau n'est remesuré que si un de ses programmes,
-   sa taille, sa référence, un réglage de mesure ou la machine a changé ; il est alors remesuré en
-   entier, pour que ses programmes restent comparables.
+   `results/ALGO/results-TABLE-cpuN.{md,json}`, commités avec le code. Chaque bench efface d'abord
+   les résultats qu'il remplace (ceux de l'algorithme, ou du tableau demandé ; tout `results/` pour
+   un run complet) et remesure chaque tableau en entier, pour que ses programmes restent
+   comparables et qu'aucun résultat d'un programme ou d'un tableau supprimé ne subsiste.
 
 ### 9.2 Environnement
 
@@ -461,8 +479,8 @@ Pour chaque tableau de chaque algorithme :
 |---|---|
 | Machine | Linux x86-64, cœurs identiques (sur un processeur hybride, les cœurs performance seuls), au repos : rien d'autre ne tourne pendant la mesure. Le rapport décrit la machine : modèle du processeur, cœurs, SMT, fréquence et turbo, RAM, noyau et mitigations, version de la libc, pages énormes transparentes (THP). |
 | Fréquence | Gouverneur `performance`, turbo désactivé ; sinon le rapport le dit. |
-| Threads | `BENCH_CPU=8` pour multi, opt et eco-multi ; `BENCH_CPU=1` pour single et eco-single, où le JIT et le ramasse-miettes d'un runtime ne prennent pas de cœurs que C n'a pas, et pour threadring, dont une seule tâche est active à la fois (annexe A.14). La valeur est transmise aux runtimes (`GOMAXPROCS`, `OMP_NUM_THREADS`, `RAYON_NUM_THREADS`, `TOKIO_WORKER_THREADS`, `DOTNET_PROCESSOR_COUNT`, `-XX:ActiveProcessorCount`) ; tous les programmes reçoivent le même environnement. Un rapport mesuré avec d'autres valeurs le dit en tête. |
-| Épinglage | Sur `BENCH_CPU` cœurs physiques (`taskset`), un CPU logique par cœur. |
+| Threads | `BENCH_CPU=3` pour multi, opt et eco-multi ; `BENCH_CPU=1` pour single et eco-single, où le JIT et le ramasse-miettes d'un runtime ne prennent pas de cœurs que C n'a pas, et pour threadring, dont une seule tâche est active à la fois (annexe A.14). La valeur est transmise aux runtimes (`GOMAXPROCS`, `OMP_NUM_THREADS`, `RAYON_NUM_THREADS`, `TOKIO_WORKER_THREADS`, `DOTNET_PROCESSOR_COUNT`, `-XX:ActiveProcessorCount`) ; tous les programmes reçoivent le même environnement. Un rapport mesuré avec d'autres valeurs le dit en tête. |
+| Épinglage | Sur `BENCH_CPU` cœurs physiques (`taskset`), un CPU logique par cœur, le premier cœur laissé au système (sur le PC du banc, 4 cœurs : les cœurs 1 à 3). |
 | Tailles | `bench-sizes.txt`, calibrées pour que le programme de référence d'un tableau (§2) dure environ 1 s, le plus rapide pour un tableau sans référence : la calibration et les ratios (§10) ont la même unité ; quand l'argument avance par sauts (n de fannkuchredux), la première taille où il dure au moins 1 s. |
 | Tableaux eco et opt | Pas de calibration propre : tailles multi et single. Un algorithme sans tableau pur (regexredux, zstd) calibre ses tableaux eco. |
 
@@ -520,17 +538,20 @@ Le classement se fait **par tableau**, jamais entre tableaux ni entre catégorie
    ratio de 30 (§9.1), et le score devient un minimum (≥).
 8. **Cellule absente** : aucun programme du langage n'est conforme, vérifié et classé (non écrit,
    non vérifié faute de toolchain, en échec, sortie fausse, hors classement, langage absent par
-   l'échelle du §6.2). Le score est alors partiel, marqué « k/m », et classé à part : une moyenne
+   l'échelle du §6.2). Le score est alors partiel et classé à part : une moyenne
    sur d'autres algorithmes ne se compare pas.
 
-zstd, threadring et virtualthreads n'entrent dans aucun score. zstd compare des bibliothèques
-(annexe A.16) ; threadring et virtualthreads mesurent le coût d'une tâche légère, une primitive
-que C, Rust et Zig n'ont pas en langage pur (annexes A.14, A.15) : un chiffre à publier, pas un
-algorithme à moyenner. En langage pur, faute de programme Rust, threadring et virtualthreads
-n'ont pas de ratio (§2) : leurs temps sont publiés tels quels.
+zstd n'entre dans aucun score : il compare des bibliothèques (annexe A.16). threadring et
+virtualthreads n'entrent pas dans le score du langage pur : ils y mesurent le coût d'une tâche
+légère, une primitive que C, Rust et Zig n'ont pas en langage pur (annexes A.14, A.15), et faute
+de programme Rust ils n'y ont pas de ratio (§2) : leurs temps sont publiés tels quels. Le rapport
+garde ces benchmarks dans la grille de leur tableau, à part : sous un intertitre « Hors score »,
+après les benchmarks qui comptent.
 
-Le tableau eco-multi n'a pas de score : sans threadring ni virtualthreads, il ne compte que
-knucleotide et regexredux, trop peu pour une moyenne. Ses ratios restent publiés par algorithme.
+Le tableau eco-multi, lui, a son score, sur threadring et virtualthreads : il compare la même chose
+entre tous ses langages, les tâches légères que chacun utilise vraiment, avec un programme Rust
+(tokio) pour référence (décision du 2026-12-20). Deux benchmarks seulement : ce score est celui des
+tâches légères, pas une moyenne de l'écosystème, et ne se compare à aucun autre tableau.
 
 Sont **hors classement** (visibles dans le détail de la ligne, mais jamais cellule de leur
 langage) :
@@ -589,7 +610,7 @@ l'écosystème, où ils sont l'information mesurée.
 | regexredux | Le moteur : automates finis (Rust `regex`) contre retour arrière (Java), interprété (C# sans `Compiled`) ou POSIX de la libc (C, Zig), souvent d'un ordre de grandeur plus lent. |
 | knucleotide | Le hachage par défaut (SipHash en Rust, conçu contre les attaques plutôt que pour la vitesse) et le boxing (`HashMap<Long, Integer>` en Java). |
 | zstd | L'implémentation : libzstd en C, Rust et Java ; la sienne en Go et en Tenor ; pour C#, selon la version de .NET (§6.4). Hors score (§10). |
-| threadring, virtualthreads | L'ordonnanceur et la taille d'une tâche dans le runtime. En virtualthreads, `asyncdispatch` (Nim) n'occupe qu'un des 8 cœurs, et son temps n'est pas publié (A.15). En threadring, libuv (C) fait un appel système par passage (A.14). Hors score (§10). |
+| threadring, virtualthreads | L'ordonnanceur et la taille d'une tâche dans le runtime. Hors score en langage pur, score propre en eco-multi (§10). |
 
 Une bibliothèque standard riche avantage structurellement son langage dans l'écosystème. Tenor,
 dont la bibliothèque standard couvre toutes ces familles (JSON plat, zstd, regex, tâches légères,
@@ -1625,45 +1646,6 @@ Entrée : la sortie de fasta, sur l'entrée standard. Le tableau eco-single util
 - La sortie doit être identique à `expected.txt` et à celle de `rust-eco-single`
   (`make check ALGO=knucleotide`).
 
-#### A.7 knucleotide — écosystème, eco-multi
-Tous les programmes du tableau eco-multi de knucleotide suivent **exactement** l'algorithme naïf
-ci-dessous : l'algorithme du tableau eco-single (section eco-single du même algorithme), dont le comptage de chaque
-longueur k est partagé entre des threads. Un nouveau programme de `eco-multi/` doit s'y conformer.
-
-Programme de référence : `rust/src/main.rs` (label `rust-eco`).
-
-##### Algorithme
-
-```
-T = BENCH_CPU s'il contient un entier positif, sinon le nombre de processeurs logiques
-
-table_de(seq, k) :
-    P = len - k + 1 positions
-    pour t de 0 à T-1, dans un nouveau thread :
-        table[t] = table vide ; compter(seq, k, P*t/T, P*(t+1)/T, table[t])
-    attendre la fin des T threads
-    pour t de 1 à T-1 : ajouter chaque entrée de table[t] à table[0]
-    renvoyer table[0]
-
-compter, fréquences, main : comme l'eco-single
-```
-
-Entrée : la sortie de fasta, sur l'entrée standard. Le tableau eco-multi utilise la taille de
-`bench-sizes.txt`.
-
-##### Règles
-
-Les règles de l'eco-single s'appliquent toutes (une table de hachage standard par thread). En plus :
-
-- **Les threads de la bibliothèque standard du langage**, créés puis attendus pour chaque
-  longueur k : `pthread_create`/`pthread_join` en C, `std::thread::scope` en Rust,
-  `std.Thread.spawn`/`join` en Zig, `Thread` en Tenor, Java et C#, des goroutines et un
-  `sync.WaitGroup` en Go, `std/typedthreads` en Nim.
-- **Interdit** : les pools de threads, les tables partagées ou concurrentes, une longueur k par
-  thread, et tout autre découpage que les T blocs contigus de positions ci-dessus.
-- La sortie doit être identique à `expected.txt` et à celle de `rust-eco-single`, pour toute valeur de
-  BENCH_CPU (`make check ALGO=knucleotide`).
-
 ### A.8 mandelbrot
 
 #### A.8 mandelbrot — langage pur, single
@@ -2023,46 +2005,6 @@ Entrée : la sortie de fasta, sur l'entrée standard. Le tableau eco-single util
 - La sortie doit être identique à `expected.txt` et à celle de `rust-eco-single`
   (`make check ALGO=regexredux`).
 
-#### A.11 regexredux — écosystème, eco-multi
-Tous les programmes du tableau eco-multi de regexredux suivent **exactement** l'algorithme naïf
-ci-dessous : l'algorithme du tableau eco-single (section eco-single du même algorithme), dont les dix tâches sont
-partagées entre des threads. Un nouveau programme de `eco-multi/` doit s'y conformer.
-
-Programme de référence : `rust/src/main.rs` (label `rust-eco`).
-
-##### Algorithme
-
-```
-T = BENCH_CPU s'il contient un entier positif, sinon le nombre de processeurs logiques
-
-main :
-    entrée et seq : comme l'eco-single, sur le thread principal
-    pour t de 0 à T-1, dans un nouveau thread :
-        pour i de 10*t/T à 10*(t+1)/T - 1 : résultats[i] = tâche(i, seq)
-    attendre la fin des T threads
-    affichage : comme l'eco-single
-
-tâche : comme l'eco-single (la tâche 0, la chaîne des cinq remplacements, est la plus longue ;
-        elle est seule dans son bloc dès que T >= 6)
-```
-
-Entrée : la sortie de fasta, sur l'entrée standard. Le tableau eco-multi utilise la taille de
-`bench-sizes.txt`.
-
-##### Règles
-
-Les règles de l'eco-single s'appliquent toutes. En plus :
-
-- **Les threads de la bibliothèque standard du langage**, créés une fois puis attendus :
-  `pthread_create`/`pthread_join` en C, `std::thread::scope` en Rust, `std.Thread.spawn`/`join`
-  en Zig, `Thread` en Tenor, Java et C#, des goroutines et un `sync.WaitGroup` en Go,
-  `std/typedthreads` en Nim.
-- **Interdit** : les pools de threads et les bibliothèques de parallélisme, le découpage de la
-  séquence entre threads, la répartition dynamique des tâches, et tout autre découpage que les T
-  blocs contigus de tâches ci-dessus.
-- La sortie doit être identique à `expected.txt` et à celle de `rust-eco-single`, pour toute valeur de
-  BENCH_CPU (`make check ALGO=regexredux`).
-
 ### A.12 revcomp
 
 #### A.12 revcomp — langage pur, single
@@ -2276,7 +2218,8 @@ résultat est donc identique à celui du single, quel que soit T. En plus :
 Tous les programmes du tableau multi de threadring suivent **exactement** l'algorithme naïf
 ci-dessous (celui du Benchmarks Game). Un nouveau programme de `multi/` doit s'y conformer.
 Ce tableau mesure le coût d'un passage d'une tâche légère à l'autre, pas un algorithme : il
-est mesuré sur un cœur et n'entre dans aucun score (§10).
+est mesuré sur un cœur et compte dans le seul score du tableau eco-multi, celui des tâches légères
+(§10).
 
 Pas de programme de référence : aucun programme Rust (§2) ; les temps sont publiés sans ratio.
 
@@ -2296,12 +2239,11 @@ Arguments : `n` en premier argument. Le tableau multi utilise la taille de `benc
 - **Langage pur : les tâches légères et les canaux du langage ou de son runtime, avec la
   configuration par défaut** : `VirtualThread` et `BlockingQueue` en Tenor, goroutines et canaux
   en Go, threads virtuels et `ArrayBlockingQueue` en Java, tâches `async` et
-  `System.Threading.Channels` en C# et `std/asyncdispatch` en Nim, avec pour canaux les
-  `FutureStream` de `std/asyncstreams` (sans limite de taille, mais l'anneau n'y met jamais plus
-  d'un jeton). Aucune bibliothèque tierce :
-  tokio est dans le tableau écosystème (section eco-multi du même algorithme).
-- **C, Rust et Zig sont absents** : ils n'ont pas de tâches légères standard, et un thread du
-  noyau par tâche mesurerait un changement de contexte du noyau, pas une tâche légère.
+  `System.Threading.Channels` en C#. Aucune bibliothèque tierce : tokio est dans le tableau
+  écosystème (section eco-multi du même algorithme). Pas de boucle d'événements (§5.1).
+- **C, Rust, Zig et Nim sont absents** : ils n'ont pas de tâches légères standard (Nim n'a que
+  la boucle d'événements `asyncdispatch`, §5.1), et un thread du noyau par tâche mesurerait un
+  changement de contexte du noyau, pas une tâche légère.
 - **Un cœur** : pas de `BENCH_CPU` dans le programme ; le tableau est mesuré avec `BENCH_CPU=1`
   (§9.2), et le runtime en déduit un seul thread porteur. Une seule tâche est active à la fois :
   sur plusieurs cœurs, le résultat dépendrait surtout de l'ordonnanceur (garder la tâche
@@ -2316,7 +2258,8 @@ Arguments : `n` en premier argument. Le tableau multi utilise la taille de `benc
 Tous les programmes du tableau eco-multi de threadring suivent **exactement** l'algorithme naïf
 ci-dessous (celui du Benchmarks Game). Un nouveau programme de `eco-multi/` doit s'y conformer.
 Ce tableau mesure le coût d'un passage d'une tâche légère à l'autre, pas un algorithme : il
-est mesuré sur un cœur et n'entre dans aucun score (§10).
+est mesuré sur un cœur et compte dans le seul score du tableau eco-multi, celui des tâches
+légères (§10).
 
 Programme de référence : `rust/src/main.rs` (label `rust-eco`).
 
@@ -2336,25 +2279,12 @@ Arguments : `n` en premier argument. Le tableau eco-multi utilise la taille de `
 - **Les tâches légères et les canaux de la bibliothèque standard du langage, avec la
   configuration par défaut de leur runtime** : `VirtualThread` et `BlockingQueue` en Tenor,
   goroutines et canaux en Go, threads virtuels et `ArrayBlockingQueue` en Java, tâches `async` et
-  `System.Threading.Channels` en C# et `std/asyncdispatch` en Nim, avec pour canaux les
-  `FutureStream` de `std/asyncstreams` (sans limite de taille, mais l'anneau n'y met jamais plus
-  d'un jeton). Rust n'a pas
-  de tâches légères standard : il utilise tokio (`#[tokio::main]`, runtime par défaut) et ses
-  canaux `tokio::sync::mpsc` de capacité 1.
-- **C : un programme par boucle d'événements, libevent, libev et libuv** (§6.4). La boucle tourne
-  sur le thread principal ; une tâche est un événement sans descripteur de fichier, dont le rappel
-  garde l'état de la tâche, et la réveiller (lui passer le jeton), c'est activer cet événement à la
-  main. Les appels sont fixés :
-  - libevent : `event_new(base, -1, 0, rappel, état)`, réveillé par `event_active`, la boucle par
-    `event_base_dispatch` ;
-  - libev : un `ev_watcher` nu, préparé par `ev_init` et jamais démarré, réveillé par
-    `ev_feed_event(…, EV_CUSTOM)`, la boucle par `ev_run` ;
-  - libuv : un `uv_idle_t`, réveillé par `uv_idle_start` et arrêté par son rappel (`uv_idle_stop`),
-    la boucle par `uv_run`. libuv n'a pas d'événement sans descripteur qu'on active à la main. Tant
-    qu'une poignée idle est active, chaque tour de boucle fait un `epoll_wait` sans attente : un
-    appel système par passage, que les deux autres bibliothèques ne paient pas. `uv_async_send`
-    n'est pas retenu : à chaque réveil, la boucle parcourt toutes ses poignées async, 503 par
-    passage.
+  `System.Threading.Channels` en C#. Rust n'a pas de tâches légères standard : il utilise tokio
+  (`#[tokio::main]`, runtime par défaut) et ses canaux `tokio::sync::mpsc` de capacité 1. Pas de
+  boucle d'événements (§5.1).
+- **C est absent** (§6.4) : ses bibliothèques de tâches légères les plus utilisées sont des boucles
+  d'événements (§5.1), et aucune bibliothèque de coroutines à pile n'a d'usage mesurable.
+- **Nim est absent** : `asyncdispatch` est une boucle d'événements (§5.1).
 - **Zig est absent** (§6.4) : `std.Io.Evented` ne compile pas en 0.17.1 ; il est à reprendre quand
   il compilera.
 - **Un cœur** : pas de `BENCH_CPU` dans le programme ; le tableau est mesuré avec `BENCH_CPU=1`
@@ -2397,11 +2327,11 @@ Arguments : `n` en premier argument. Le tableau multi utilise la taille de `benc
 - **Langage pur : les tâches légères et les canaux du langage ou de son runtime, avec la
   configuration par défaut** : `VirtualThread` et `BlockingQueue` en Tenor, goroutines et canaux
   en Go, threads virtuels et `ArrayBlockingQueue` en Java, tâches `async` et
-  `System.Threading.Channels` en C# et `std/asyncdispatch` en Nim. Aucune bibliothèque tierce :
-  tokio est dans le tableau écosystème (section eco-multi du même algorithme).
-- **C, Rust et Zig sont absents** : ils n'ont pas de tâches légères standard, et un million de
-  threads du noyau vivants ensemble dépassent les limites par défaut de Linux
-  (`vm.max_map_count`, `kernel.threads-max`).
+  `System.Threading.Channels` en C#. Aucune bibliothèque tierce : tokio est dans le tableau
+  écosystème (section eco-multi du même algorithme). Pas de boucle d'événements (§5.1).
+- **C, Rust, Zig et Nim sont absents** : ils n'ont pas de tâches légères standard (Nim n'a que
+  la boucle d'événements `asyncdispatch`, §5.1), et un million de threads du noyau vivants
+  ensemble dépassent les limites par défaut de Linux (`vm.max_map_count`, `kernel.threads-max`).
 - **Pas de `BENCH_CPU` dans le programme** : le tableau est mesuré avec le `BENCH_CPU` des
   tableaux multi (§9.2), et le runtime en déduit lui-même son nombre de threads porteurs.
 - **Une tâche par i, toutes vivantes ensemble** : aucune ne passe le verrou avant que la
@@ -2409,16 +2339,13 @@ Arguments : `n` en premier argument. Le tableau multi utilise la taille de `benc
   ou de sa bibliothèque standard qui libère d'un coup toutes les tâches qui l'attendent. Les
   appels sont fixés, pour que deux programmes d'un même langage paient le même coût par tâche :
   - Go : `go f(i)`, un canal fermé par `close` pour verrou, un `sync.WaitGroup` pour l'attente ;
-  - Java : `Thread.ofVirtual().start(…)`, un `CountDownLatch(1)`, puis `join` de chaque thread,
-    gardé dans un tableau ;
+  - Java : `Thread.ofVirtual().start(…)`, un `CompletableFuture` commun attendu par `get` et
+    complété une fois par `complete` (un `CountDownLatch` réveille ses attentes l'une après
+    l'autre, chaque tâche réveillée réveillant la suivante : il ne libère pas tout d'un coup), puis
+    `join` de chaque thread, gardé dans un tableau ;
   - C# : l'appel direct d'une méthode `async` (pas de `Task.Run`), qui attend la tâche d'un
     `TaskCompletionSource` créé avec `TaskCreationOptions.RunContinuationsAsynchronously`, puis
     `Task.WhenAll` ;
-  - Nim : l'appel d'une procédure `{.async.}`, un `Future[void]` commun complété une fois, puis
-    `waitFor all(…)`. En Nim 2.4, `asyncfutures` ajoute chaque attente au bout de la liste des
-    rappels du futur en la parcourant depuis sa tête : n tâches coûtent O(n²), et le temps
-    mesurerait ce parcours plutôt que le coût d'une tâche. **Le temps de Nim n'est pas publié** ;
-    sa mémoire par tâche l'est ;
   - Rust (eco-multi) : `tokio::spawn`, un canal `tokio::sync::watch` (`send(true)`, les tâches
     attendent `wait_for`), puis chaque `JoinHandle` attendu dans l'ordre ;
   - Tenor : `VirtualThread.spawn(…)`, un `CompletableFuture` commun (`tenor.util.concurrent`,
@@ -2436,7 +2363,8 @@ Arguments : `n` en premier argument. Le tableau multi utilise la taille de `benc
 Tous les programmes du tableau eco-multi de virtualthreads suivent **exactement** l'algorithme naïf
 ci-dessous. Un nouveau programme de `eco-multi/` doit s'y conformer.
 Ce tableau mesure le coût d'une tâche légère (la lancer, la garder en vie, la réveiller), pas
-un algorithme : il n'entre dans aucun score (§10).
+un algorithme : il compte dans le seul score du tableau eco-multi, celui des tâches légères
+(§10).
 
 Programme de référence : `rust/src/main.rs` (label `rust-eco`).
 
@@ -2460,20 +2388,11 @@ Arguments : `n` en premier argument. Le tableau eco-multi utilise la taille de `
 - **Les tâches légères et les canaux de la bibliothèque standard du langage, avec la
   configuration par défaut de leur runtime** : `VirtualThread` et `BlockingQueue` en Tenor,
   goroutines et canaux en Go, threads virtuels et `ArrayBlockingQueue` en Java, tâches `async` et
-  `System.Threading.Channels` en C# et `std/asyncdispatch` en Nim. Rust n'a pas
-  de tâches légères standard : il utilise tokio (`#[tokio::main]`, runtime par défaut).
-- **C : un programme par boucle d'événements, libevent, libev et libuv** (§6.4). La boucle tourne
-  sur le thread principal ; une tâche est un événement sans descripteur de fichier, dont le rappel
-  garde l'état de la tâche, et ouvrir le verrou, c'est activer à la main chacun des n événements,
-  une fois tous créés. Les appels sont fixés :
-  - libevent : `event_new(base, -1, 0, rappel, i)`, activé par `event_active`, la boucle par
-    `event_base_dispatch` ;
-  - libev : un `ev_watcher` nu, préparé par `ev_init` et jamais démarré, activé par
-    `ev_feed_event(…, EV_CUSTOM)`, la boucle par `ev_run` ;
-  - libuv : un `uv_async_t` préparé par `uv_async_init`, activé par `uv_async_send`, la boucle par
-    `uv_run`. Ici le verrou s'ouvre une fois pour toutes les tâches : la boucle, réveillée, parcourt
-    ses poignées async un petit nombre de fois, pas une fois par tâche. threadring, qui réveille une
-    tâche à la fois, utilise `uv_idle_t` pour cette raison (A.14).
+  `System.Threading.Channels` en C#. Rust n'a pas de tâches légères standard : il utilise tokio
+  (`#[tokio::main]`, runtime par défaut). Pas de boucle d'événements (§5.1).
+- **C est absent** (§6.4) : ses bibliothèques de tâches légères les plus utilisées sont des boucles
+  d'événements (§5.1), et aucune bibliothèque de coroutines à pile n'a d'usage mesurable.
+- **Nim est absent** : `asyncdispatch` est une boucle d'événements (§5.1).
 - **Zig est absent** (§6.4) : `std.Io.Evented` ne compile pas en 0.17.1 ; il est à reprendre quand
   il compilera.
 - **Pas de `BENCH_CPU` dans le programme** : le tableau est mesuré avec le `BENCH_CPU` des
@@ -2483,16 +2402,13 @@ Arguments : `n` en premier argument. Le tableau eco-multi utilise la taille de `
   ou de sa bibliothèque standard qui libère d'un coup toutes les tâches qui l'attendent. Les
   appels sont fixés, pour que deux programmes d'un même langage paient le même coût par tâche :
   - Go : `go f(i)`, un canal fermé par `close` pour verrou, un `sync.WaitGroup` pour l'attente ;
-  - Java : `Thread.ofVirtual().start(…)`, un `CountDownLatch(1)`, puis `join` de chaque thread,
-    gardé dans un tableau ;
+  - Java : `Thread.ofVirtual().start(…)`, un `CompletableFuture` commun attendu par `get` et
+    complété une fois par `complete` (un `CountDownLatch` réveille ses attentes l'une après
+    l'autre, chaque tâche réveillée réveillant la suivante : il ne libère pas tout d'un coup), puis
+    `join` de chaque thread, gardé dans un tableau ;
   - C# : l'appel direct d'une méthode `async` (pas de `Task.Run`), qui attend la tâche d'un
     `TaskCompletionSource` créé avec `TaskCreationOptions.RunContinuationsAsynchronously`, puis
     `Task.WhenAll` ;
-  - Nim : l'appel d'une procédure `{.async.}`, un `Future[void]` commun complété une fois, puis
-    `waitFor all(…)`. En Nim 2.4, `asyncfutures` ajoute chaque attente au bout de la liste des
-    rappels du futur en la parcourant depuis sa tête : n tâches coûtent O(n²), et le temps
-    mesurerait ce parcours plutôt que le coût d'une tâche. **Le temps de Nim n'est pas publié** ;
-    sa mémoire par tâche l'est ;
   - Rust (eco-multi) : `tokio::spawn`, un canal `tokio::sync::watch` (`send(true)`, les tâches
     attendent `wait_for`), puis chaque `JoinHandle` attendu dans l'ordre ;
   - Tenor : `VirtualThread.spawn(…)`, un `CompletableFuture` commun (`tenor.util.concurrent`,

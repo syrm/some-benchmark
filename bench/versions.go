@@ -12,7 +12,7 @@ import (
 
 // toolchains returns the versions of the compilers, runtimes and libraries the results are measured
 // with, one line per language or tool: "key<TAB>version<TAB>detail". bench writes them into
-// ALGO/bin/results-*.toolchains; the report shows them in its method page.
+// results/ALGO/results-*.toolchains; the report shows them in its method page.
 func toolchains() string {
 	tenorc := os.Getenv("TENORC")
 	if tenorc == "" {
@@ -32,7 +32,7 @@ func toolchains() string {
 		out, _ := exec.Command("pkg-config", "--modversion", name).Output()
 		return strings.TrimSpace(string(out))
 	}
-	// libev and uthash have no pkg-config file: the version macros of their header, as clang sees them.
+	// uthash has no pkg-config file: the version macro of its header, as clang sees it.
 	macro := func(header, expr string) string {
 		cmd := exec.Command("clang", "-E", "-P", "-x", "c", "-")
 		cmd.Stdin = strings.NewReader("#include <" + header + ">\n" + expr + "\n")
@@ -55,9 +55,8 @@ func toolchains() string {
 	rows := [][3]string{
 		{"tenor", tenor, "tenorc --backend=llvm, LLVM " + wordAfter("LLVM version ", output("llvm-link", "--version"))},
 		{"c", "clang " + wordAfter("clang version ", output("clang", "--version")),
-			fmt.Sprintf("OpenMP de LLVM ; gmp %s, zstd %s, json-glib %s, jansson %s, json-c %s, uthash %s, libevent %s, libev %s, libuv %s",
-				pkg("gmp"), pkg("libzstd"), pkg("json-glib-1.0"), pkg("jansson"), pkg("json-c"), macro("uthash.h", "UTHASH_VERSION"),
-				pkg("libevent"), macro("ev.h", "EV_VERSION_MAJOR.EV_VERSION_MINOR"), pkg("libuv"))},
+			fmt.Sprintf("OpenMP de LLVM ; gmp %s, zstd %s, json-glib %s, jansson %s, json-c %s, uthash %s",
+				pkg("gmp"), pkg("libzstd"), pkg("json-glib-1.0"), pkg("jansson"), pkg("json-c"), macro("uthash.h", "UTHASH_VERSION"))},
 		{"rust", wordAfter("rustc ", output("rustc", "--version")), "cargo " + wordAfter("cargo ", output("cargo", "--version"))},
 		{"zig", strings.TrimSpace(output("zig", "version")), ""},
 		{"nim", wordAfter("Version ", output("nim", "--version")), "GCC " + wordAfter("gcc (GCC) ", output("gcc", "--version"))},
@@ -65,7 +64,6 @@ func toolchains() string {
 		{"java", "OpenJDK " + javaVersion, "Maven " + wordAfter("Apache Maven ", output("mvn", "-v"))},
 		{"csharp", ".NET " + wordAfter("Microsoft.NETCore.App ", output("dotnet", "--list-runtimes")),
 			"SDK " + strings.TrimSpace(output("dotnet", "--version"))},
-		{"hyperfine", wordAfter("hyperfine ", output("hyperfine", "--version")), ""},
 	}
 	var b strings.Builder
 	for _, r := range rows {

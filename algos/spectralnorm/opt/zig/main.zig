@@ -1,11 +1,15 @@
-// spectral-norm, opt table (SPEC.md §5.4, annex A.13): the single's algorithm (A(i, j) divided for
-// each element, one scalar sum per row in the order j = 0 … n-1) and its vectors u, v, tmp, with
-// family 1 only: the multi's T = BENCH_CPU blocks of contiguous rows [n*t/T, n*(t+1)/T) of each of the
-// 40 products run as the tasks of a std.Io.Group on the thread pool of std.Io.Threaded, whose threads
-// are created once and kept, instead of one std.Thread spawned and joined per block. The pool has at
-// most T-1 threads; when they are all busy, the main thread runs the next block itself, so at most T
-// threads compute. The dot products and the output are computed on the main thread as in the single,
-// so the result does not depend on T.
+// spectral-norm, opt table (SPEC.md §5.4, annex A.13): a copy of the multi program, as §5.4
+// allows when no family gains 3 %; the trials and their measurements are in JOURNAL.md. With the
+// blocks run on the thread pool of std.Io.Threaded, created once (family 1), the 40 matrix-vector
+// products took 0.994 × the multi's time on the bench machine: about 120 thread creations for
+// a second of computing (JOURNAL.md). A(i, j) is already inlined by the compiler (family 4)
+// and the vectors are already slices of f64 (families 3 and 6). The multi's description follows.
+//
+// spectral-norm, multi table (SPEC.md, annex A.13): the single's algorithm (A(i, j) divided for each
+// element, one scalar sum per row in the order j = 0 … n-1), with each of the 40 matrix-vector
+// products split into T = BENCH_CPU blocks of contiguous rows [n*t/T, n*(t+1)/T), one std.Thread per
+// block, spawned then joined for every product. The dot products and the output are computed on the
+// main thread as in the single, so the result does not depend on T.
 
 const std = @import("std");
 
@@ -23,14 +27,14 @@ fn rows(v: []const f64, out: []f64, from: usize, transposed: bool) void {
     }
 }
 
-fn product(io: std.Io, nt: usize, v: []const f64, out: []f64, transposed: bool) !void {
+fn product(threads: []std.Thread, v: []const f64, out: []f64, transposed: bool) !void {
     const n = v.len;
-    var group: std.Io.Group = .init;
-    for (0..nt) |t| {
+    const nt = threads.len;
+    for (threads, 0..) |*thread, t| {
         const from = n * t / nt;
-        group.async(io, rows, .{ v, out[from .. n * (t + 1) / nt], from, transposed });
+        thread.* = try std.Thread.spawn(.{}, rows, .{ v, out[from .. n * (t + 1) / nt], from, transposed });
     }
-    try group.await(io);
+    for (threads) |thread| thread.join();
 }
 
 // T: BENCH_CPU when it holds a positive integer, else the number of logical processors.
@@ -44,10 +48,8 @@ pub fn main(init: std.process.Init) !void {
     _ = args.skip();
     const n = if (args.next()) |s| try std.fmt.parseInt(usize, s, 10) else 5500;
     const gpa = init.gpa;
-    const nt = try threadCount(init.environ_map.get("BENCH_CPU"));
-    var pool: std.Io.Threaded = .init(gpa, .{ .async_limit = .limited(nt - 1) });
-    defer pool.deinit();
-    const io = pool.io();
+    const threads = try gpa.alloc(std.Thread, try threadCount(init.environ_map.get("BENCH_CPU")));
+    defer gpa.free(threads);
     const u = try gpa.alloc(f64, n);
     defer gpa.free(u);
     const v = try gpa.alloc(f64, n);
@@ -58,10 +60,10 @@ pub fn main(init: std.process.Init) !void {
     @memset(v, 0.0);
     @memset(tmp, 0.0);
     for (0..10) |_| {
-        try product(io, nt, u, tmp, false);
-        try product(io, nt, tmp, v, true);
-        try product(io, nt, v, tmp, false);
-        try product(io, nt, tmp, u, true);
+        try product(threads, u, tmp, false);
+        try product(threads, tmp, v, true);
+        try product(threads, v, tmp, false);
+        try product(threads, tmp, u, true);
     }
     var vbv: f64 = 0.0;
     var vv: f64 = 0.0;

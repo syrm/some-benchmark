@@ -1,20 +1,22 @@
-// k-nucleotide, opt table (SPEC.md, section 5.4 and annex A.7): the algorithm and the hash table of
-// the single table, with family 1 of section 5.4, goroutines with a free split: the positions of
-// each of the 7 tables (the frequencies of k = 1 and 2, then the 5 motifs) are cut into BENCH_CPU
-// contiguous blocks, each counted into its own table. BENCH_CPU goroutines take the 7 x BENCH_CPU
-// blocks one by one from an atomic counter, the largest k first. The goroutine that finishes the
-// last block of a table adds the occupied slots of its blocks 1..BENCH_CPU-1, in slot order, into
-// block 0 (as the multi table does) and writes its lines into its own buffer, while the others go
-// on counting; the buffers are printed in order at the end. No other family helps Go here: it has
-// no constant generics to specialize the loop of k (family 2), the table already holds its keys and
-// counts in two arrays of integers (families 3 and 6), Go can only forbid inlining (family 4) and
-// has no aliasing annotations (family 5); sync.Pool (family 7) would hand back tables that must be
-// cleared like new ones.
+// k-nucleotide, opt table (SPEC.md §5.4, annex A.7): a copy of the multi program, as §5.4
+// allows when no family gains 3 %; the trials and their measurements are in JOURNAL.md. The
+// 7 tables cut into blocks of positions taken one by one from an atomic counter, largest k
+// first, each table summed by the thread that counted its last block (family 1), took 0.990
+// × the multi's time on the bench machine. The table already holds its keys and counts in
+// arrays of integers, unboxed (families 3 and 6); Go can only forbid inlining (family 4)
+// and has no aliasing annotation (family 5); sync.Pool (family 7) would hand back tables that
+// must be cleared like new ones. The multi's description follows.
+//
+// k-nucleotide, multi table (SPEC.md, annex A.7): the algorithm of the single table, whose count of
+// each length k is split into T = BENCH_CPU contiguous blocks of positions, one goroutine per block
+// (started then waited for with a sync.WaitGroup for every k), each counting into its own table;
+// the main goroutine then adds the occupied slots of tables 1..T-1, in slot order, into table 0.
 // The sequence THREE is read from standard input, each letter converted once to a code 0-3; the
 // key of every k-mer is recomputed at each position by a loop of k (key*4 + code, 64 bits). The
 // hash table is the one the annex imposes, written here: open addressing, uint64 keys and uint32
 // counts in two arrays, capacity 1024 at first, multiplicative hash, linear probing, doubled when
-// more than half full.
+// more than half full. Prints the frequencies of the 1-mers and 2-mers, then for each of 5 motifs
+// its count and the number of keys of its table.
 package main
 
 import (
@@ -28,7 +30,6 @@ import (
 	"slices"
 	"strconv"
 	"sync"
-	"sync/atomic"
 )
 
 // table is the hash table of the annex. A slot is empty when its count is 0: every key held has
@@ -107,11 +108,40 @@ func count(seq []byte, k, first, last int, t *table) {
 	}
 }
 
-func frequencies(out *bytes.Buffer, t *table, length, k int) {
+func threads() int {
+	if t, err := strconv.Atoi(os.Getenv("BENCH_CPU")); err == nil && t > 0 {
+		return t
+	}
+	return runtime.NumCPU()
+}
+
+func tableOf(seq []byte, k, nt int) *table {
+	positions := max(len(seq)-k+1, 0)
+	tables := make([]*table, nt)
+	var wg sync.WaitGroup
+	for t := range nt {
+		wg.Go(func() {
+			tables[t] = newTable(10)
+			count(seq, k, positions*t/nt, positions*(t+1)/nt, tables[t])
+		})
+	}
+	wg.Wait()
+	for _, other := range tables[1:] {
+		for j, n := range other.counts {
+			if n != 0 {
+				tables[0].add(other.keys[j], n)
+			}
+		}
+	}
+	return tables[0]
+}
+
+func frequencies(out *bufio.Writer, seq []byte, k, nt int) {
 	type entry struct {
 		key   uint64
 		count uint32
 	}
+	t := tableOf(seq, k, nt)
 	entries := make([]entry, 0, t.size)
 	for j, n := range t.counts {
 		if n != 0 {
@@ -121,7 +151,7 @@ func frequencies(out *bytes.Buffer, t *table, length, k int) {
 	slices.SortFunc(entries, func(a, b entry) int {
 		return cmp.Or(cmp.Compare(b.count, a.count), cmp.Compare(a.key, b.key))
 	})
-	total := float64(max(length-k+1, 0))
+	total := float64(max(len(seq)-k+1, 0))
 	text := make([]byte, k)
 	for _, e := range entries {
 		for j := range k {
@@ -132,73 +162,13 @@ func frequencies(out *bytes.Buffer, t *table, length, k int) {
 	fmt.Fprintln(out)
 }
 
-func occurrences(out *bytes.Buffer, t *table, motif string) {
+func occurrences(out *bufio.Writer, seq []byte, motif string, nt int) {
+	t := tableOf(seq, len(motif), nt)
 	key := uint64(0)
 	for j := range len(motif) {
 		key = key*4 + uint64(code(motif[j]))
 	}
 	fmt.Fprintf(out, "%d\t%s\t%d\n", t.get(key), motif, t.size)
-}
-
-func threads() int {
-	if t, err := strconv.Atoi(os.Getenv("BENCH_CPU")); err == nil && t > 0 {
-		return t
-	}
-	return runtime.NumCPU()
-}
-
-// The 7 tables in output order, with their length k.
-var (
-	motifs = [5]string{"GGT", "GGTA", "GGTATT", "GGTATTTTAATT", "GGTATTTTAATTTATAGT"}
-	taskK  = [7]int{1, 2, 3, 4, 6, 12, 18}
-)
-
-// run returns the lines of the 7 tables, in output order.
-func run(seq []byte, nt int) []bytes.Buffer {
-	// Block b of table task is blocks[task*nt+b], until the last block of the table merges them.
-	blocks := make([]*table, 7*nt)
-	var left [7]atomic.Int64
-	for task := range left {
-		left[task].Store(int64(nt))
-	}
-	texts := make([]bytes.Buffer, 7)
-	var next atomic.Int64
-	var wg sync.WaitGroup
-	for range nt {
-		wg.Go(func() {
-			for {
-				n := int(next.Add(1) - 1)
-				if n >= 7*nt {
-					return
-				}
-				task, b := 6-n/nt, n%nt
-				k := taskK[task]
-				positions := max(len(seq)-k+1, 0)
-				t := newTable(10)
-				count(seq, k, positions*b/nt, positions*(b+1)/nt, t)
-				blocks[task*nt+b] = t
-				// The goroutine whose decrement reaches 0 sees the tables stored by the others.
-				if left[task].Add(-1) > 0 {
-					continue
-				}
-				t = blocks[task*nt]
-				for _, other := range blocks[task*nt+1 : (task+1)*nt] {
-					for j, c := range other.counts {
-						if c != 0 {
-							t.add(other.keys[j], c)
-						}
-					}
-				}
-				if task < 2 {
-					frequencies(&texts[task], t, len(seq), k)
-				} else {
-					occurrences(&texts[task], t, motifs[task-2])
-				}
-			}
-		})
-	}
-	wg.Wait()
-	return texts
 }
 
 // readSequence returns the lines after the one that starts with ">THREE", up to the next '>'
@@ -229,9 +199,10 @@ func main() {
 	nt := threads()
 	seq := readSequence()
 	out := bufio.NewWriter(os.Stdout)
-	texts := run(seq, nt)
-	for i := range texts {
-		out.Write(texts[i].Bytes())
+	frequencies(out, seq, 1, nt)
+	frequencies(out, seq, 2, nt)
+	for _, motif := range []string{"GGT", "GGTA", "GGTATT", "GGTATTTTAATT", "GGTATTTTAATTTATAGT"} {
+		occurrences(out, seq, motif, nt)
 	}
 	if err := out.Flush(); err != nil {
 		panic(err)

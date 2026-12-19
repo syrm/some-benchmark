@@ -1,11 +1,17 @@
-// binarytrees, opt table (SPEC.md §5.4): the single's algorithm and trees (one .NET object per node,
-// new Node(), the node before its children, each tree dropped as soon as it is checked), with
-// family 1 only: T standard threads (System.Threading.Thread) take tasks one by one from an atomic
-// counter (Interlocked). The tasks are the stretch tree, the long-lived tree (made and checked, then
-// kept until the end of Main), then blocks of about it / 8T trees of every depth, deepest first.
-// Unlike the multi, no depth waits for the slowest thread of the one before, and the two big trees
-// do not run alone on the main thread. T = BENCH_CPU, else the number of logical processors. No
-// arena: .NET's standard library has none (§5.4, family 7).
+// binarytrees, opt table (SPEC.md §5.4): a copy of the single program (csharp-single), as §5.4
+// allows when no family gains 3 %; the trials and their measurements are in JOURNAL.md. Every tree
+// is allocation, and .NET's default garbage collector (workstation) stops every thread at each
+// collection: on the bench machine the multi takes 1.06 × the single's time and the opt with T
+// threads on an atomic counter of tasks 1.05 ×. Server GC, the setting that collects in parallel,
+// is runtime tuning, which §5.4 forbids; .NET's standard library has no arena (family 7). The
+// single's description follows.
+//
+// binarytrees, single table (SPEC.md, annex A.2), on one thread. Perfect binary trees whose nodes
+// hold their two children and nothing else, one .NET object per node (new Node(), the default
+// garbage collector settings of the build), the node allocated before its children, left then
+// right. Check counts the nodes recursively; each tree is dropped (its last reference ends) as soon
+// as it is checked. A stretch tree of depth maxD + 1, then a long-lived tree of depth maxD kept to
+// the end, then 2^(maxD - d + minD) trees of each depth d = minD, minD + 2, ..., maxD.
 
 public static class Program
 {
@@ -27,75 +33,26 @@ public static class Program
 
     static long Check(Node n) => n.Left == null ? 1 : 1 + Check(n.Left) + Check(n.Right);
 
-    static int Threads() =>
-        int.TryParse(Environment.GetEnvironmentVariable("BENCH_CPU"), out int t) && t > 0 ? t : Environment.ProcessorCount;
-
     public static void Main(string[] args)
     {
         int n = args.Length > 0 ? int.Parse(args[0]) : 21;
-        int nt = Threads();
         int minDepth = 4;
         int maxDepth = Math.Max(minDepth + 2, n);
         int stretch = maxDepth + 1;
-        int depths = (maxDepth - minDepth) / 2 + 1;
 
-        long stretchCheck = 0, longLivedCheck = 0;
-        Node longLived = null;
-        var checks = new long[depths]; // checks[k]: the trees of depth minDepth + 2k
-        var tasks = new List<Action>
+        Console.Write($"stretch tree of depth {stretch}\t check: {Check(Make(stretch))}\n");
+
+        var longLived = Make(maxDepth);
+        for (int d = minDepth; d <= maxDepth; d += 2)
         {
-            () => stretchCheck = Check(Make(stretch)),
-            () =>
-            {
-                longLived = Make(maxDepth);
-                longLivedCheck = Check(longLived);
-            },
-        };
-        for (int k = depths - 1; k >= 0; k--)
-        {
-            int d = minDepth + 2 * k, slot = k;
             long it = 1L << (maxDepth - d + minDepth);
-            long block = Math.Max(1, it / (8L * nt));
-            for (long done = 0; done < it; done += block)
+            long c = 0;
+            for (long i = 0; i < it; i++)
             {
-                long count = Math.Min(block, it - done);
-                tasks.Add(() =>
-                {
-                    long c = 0;
-                    for (long i = 0; i < count; i++)
-                    {
-                        c += Check(Make(d));
-                    }
-                    Interlocked.Add(ref checks[slot], c);
-                });
+                c += Check(Make(d));
             }
+            Console.Write($"{it}\t trees of depth {d}\t check: {c}\n");
         }
-
-        int next = 0;
-        var workers = new Thread[nt];
-        for (int t = 0; t < nt; t++)
-        {
-            workers[t] = new Thread(() =>
-            {
-                for (int i = Interlocked.Increment(ref next) - 1; i < tasks.Count; i = Interlocked.Increment(ref next) - 1)
-                {
-                    tasks[i]();
-                }
-            });
-            workers[t].Start();
-        }
-        foreach (var w in workers)
-        {
-            w.Join();
-        }
-
-        Console.Write($"stretch tree of depth {stretch}\t check: {stretchCheck}\n");
-        for (int k = 0; k < depths; k++)
-        {
-            int d = minDepth + 2 * k;
-            Console.Write($"{1L << (maxDepth - d + minDepth)}\t trees of depth {d}\t check: {checks[k]}\n");
-        }
-        Console.Write($"long lived tree of depth {maxDepth}\t check: {longLivedCheck}\n");
-        GC.KeepAlive(longLived);
+        Console.Write($"long lived tree of depth {maxDepth}\t check: {Check(longLived)}\n");
     }
 }

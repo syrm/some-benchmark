@@ -22,7 +22,8 @@ type config struct {
 	sel         suite.Selection
 	tenorc      string
 	javaOpts    []string
-	hyperfine   []string
+	nRounds     int    // rounds of the measurement: BENCH_RUNS, at least minRounds (SPEC §9.1); SMOKE: 1
+	seed        uint64 // BENCH_SEED: seed of the draws of order and padding; 0: a new one per table
 	table       string // multi, single, opt, eco-multi or eco-single: only that table; empty: every one
 	argsSingle  string
 	argsOpt     string
@@ -54,7 +55,6 @@ func loadConfig(root string) (*config, error) {
 		sizesFile:  filepath.Join(root, suite.SizesFile),
 		tenorc:     env("TENORC", "tenorc"),
 		javaOpts:   strings.Fields(os.Getenv("JAVA_OPTS")),
-		hyperfine:  strings.Fields(env("HYPERFINE_OPTS", "--runs 5")), // runs of ~1 s (CALIBRATE_MS): 5 are enough
 		table:      os.Getenv("TABLE"),
 		argsSingle: os.Getenv("ARGS_SINGLE"),
 		argsOpt:    os.Getenv("ARGS_OPT"),
@@ -66,7 +66,20 @@ func loadConfig(root string) (*config, error) {
 	}
 	if c.smoke {
 		// The fastest bench: same files and report, a trend rather than a precise measurement.
-		c.hyperfine = []string{"--runs", "1"}
+		c.nRounds = 1
+	} else {
+		n, err := strconv.Atoi(env("BENCH_RUNS", strconv.Itoa(minRounds)))
+		if err != nil || n < minRounds {
+			return nil, exitf(2, "BENCH_RUNS must be a number of at least %d (SPEC §9.1): %s", minRounds, os.Getenv("BENCH_RUNS"))
+		}
+		c.nRounds = n
+	}
+	if v := os.Getenv("BENCH_SEED"); v != "" {
+		seed, err := strconv.ParseUint(v, 10, 64)
+		if err != nil || seed == 0 {
+			return nil, exitf(2, "BENCH_SEED must be a positive number: %s", v)
+		}
+		c.seed = seed
 	}
 	if f := os.Getenv("FILTER"); f != "" {
 		re, err := regexp.Compile(f)

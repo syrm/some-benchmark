@@ -1,24 +1,23 @@
-// jsonparse, table opt (SPEC.md §5.4 and annex A.5), Java, no library. The single's algorithm: the
-// program writes the document of n records itself as compact JSON (members in alphabetical order,
-// every string through an escaping function, numbers in the standard library's shortest form) and
-// encodes it once in UTF-8, then 10 times, one round after the other: parses the bytes with a
-// hand-written recursive-descent parser (one method per kind of value) into a tree of nodes
-// allocated one by one (one object per node, a base class with a kind field; objects: ArrayList of
-// (key, node) pairs in text order, arrays: ArrayList of nodes, strings decoded into their own
-// buffer), walks the tree recursively and leaves it to the garbage collector. Prints the length of
-// the text and the counters summed over the 10 walks.
-// One feature of §5.4, family 1: the walk of an array of at least PAR_MIN elements (the records) is
-// split into BENCH_CPU contiguous blocks, each walked by a thread of a fixed pool of BENCH_CPU
-// threads (an ExecutorService created once), and their counters are added. The parser stays
-// sequential.
+// jsonparse, opt table (SPEC.md §5.4, annex A.5): a copy of the single program, as §5.4
+// allows when no family gains 3 %; the trials and their measurements are in JOURNAL.md. The
+// walk of the records split into BENCH_CPU blocks, each on its own thread of a fixed pool
+// (family 1), took 0.990 × the single's time on the bench machine: the parse, sequential,
+// takes most of the time, and the rounds may not run in parallel (§5.4). Splitting the parse
+// itself would need an extra pass over the text to find where the records start, which is
+// more work. Java has no standard arena (family 7), and the -XX options are runtime tuning,
+// which §5.4 forbids. The single's description follows.
+//
+// jsonparse, table single (SPEC.md, annex A.5), Java, no library. The program writes the document of
+// n records itself as compact JSON (members in alphabetical order, every string through an escaping
+// function, numbers in the standard library's shortest form) and encodes it once in UTF-8, then 10
+// times: parses the bytes with a hand-written recursive-descent parser (one method per kind of
+// value) into a tree of nodes allocated one by one (one object per node, a base class with a kind
+// field; objects: ArrayList of (key, node) pairs in text order, arrays: ArrayList of nodes, strings
+// decoded into their own buffer), walks the tree recursively and leaves it to the garbage
+// collector. Prints the length of the text and the counters summed over the 10 walks.
 
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
-import java.util.List;
-import java.util.concurrent.Callable;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
-import java.util.concurrent.Future;
 
 public final class JsonParse {
     // ---- Writing the document ----
@@ -447,46 +446,21 @@ public final class JsonParse {
 
     // ---- The walk ----
 
-    /** The smallest array whose elements are walked by several threads. */
-    static final int PAR_MIN = 256;
-
-    /** BENCH_CPU threads, daemons: an exception in the main thread still ends the program. */
-    static ExecutorService pool;
-
     static final class Counters {
         long objects, arrays, strings, stringBytes, trues, integers, quarters;
 
-        /**
-         * The walk of the single; with t > 1, the elements of a large array are split into t
-         * contiguous blocks, each walked by a thread of the pool (sums: the same in any order).
-         */
-        void visit(Node n, int t) throws Exception {
+        void visit(Node n) {
             switch (n.kind) {
                 case OBJECT -> {
                     objects++;
                     for (Member m : ((ObjectNode) n).members) {
                         stringBytes += m.keyLength();
-                        visit(m.value(), t);
+                        visit(m.value());
                     }
                 }
                 case ARRAY -> {
                     arrays++;
-                    ArrayList<Node> items = ((ArrayNode) n).items;
-                    if (t > 1 && items.size() >= PAR_MIN) {
-                        int size = (items.size() + t - 1) / t;
-                        List<Callable<Counters>> blocks = new ArrayList<>(t);
-                        for (int from = 0; from < items.size(); from += size) {
-                            List<Node> block = items.subList(from, Math.min(from + size, items.size()));
-                            blocks.add(() -> {
-                                Counters c = new Counters(); // allocated by its thread
-                                for (Node v : block) c.visit(v, 1);
-                                return c;
-                            });
-                        }
-                        for (Future<Counters> f : pool.invokeAll(blocks)) add(f.get());
-                    } else {
-                        for (Node v : items) visit(v, t);
-                    }
+                    for (Node v : ((ArrayNode) n).items) visit(v);
                 }
                 case STRING -> {
                     strings++;
@@ -499,38 +473,15 @@ public final class JsonParse {
                 }
             }
         }
-
-        void add(Counters c) {
-            objects += c.objects;
-            arrays += c.arrays;
-            strings += c.strings;
-            stringBytes += c.stringBytes;
-            trues += c.trues;
-            integers += c.integers;
-            quarters += c.quarters;
-        }
     }
 
-    /** BENCH_CPU when it holds a positive number, else the processors available. */
-    static int threads() {
-        try {
-            int t = Integer.parseInt(System.getenv("BENCH_CPU"));
-            if (t > 0) return t;
-        } catch (NumberFormatException e) {
-            // absent or not a number
-        }
-        return Runtime.getRuntime().availableProcessors();
-    }
-
-    public static void main(String[] args) throws Exception {
+    public static void main(String[] args) {
         long n = args.length > 0 ? Long.parseLong(args[0]) : 1000;
-        int t = threads();
-        pool = Executors.newFixedThreadPool(t, Thread.ofPlatform().daemon().factory());
         byte[] text = document(n);
         Counters c = new Counters();
         for (int round = 0; round < 10; round++) {
             Node tree = parse(text);
-            c.visit(tree, t);
+            c.visit(tree);
         }
         System.out.println("bytes=" + 10L * text.length // the bytes of the 10 analyses
                 + " objects=" + c.objects + " arrays=" + c.arrays + " strings=" + c.strings + " stringBytes=" + c.stringBytes

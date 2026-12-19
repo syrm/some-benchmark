@@ -1,22 +1,25 @@
 // virtualthreads, multi table (SPEC.md, annex A.15), with virtual threads: main starts n virtual
 // threads (Thread.ofVirtual().start), kept in an array, all alive together; thread i waits until a
-// closed latch opens, a CountDownLatch(1), then adds i to a shared atomic sum (AtomicLong). Once
-// the n threads are started, main opens the latch (countDown), joins each thread in order and
-// prints the sum. Default runtime: the scheduler of the virtual threads takes its number of carrier
-// threads from the processors the JVM sees (-XX:ActiveProcessorCount, set by the bench from
-// BENCH_CPU); the program does not read BENCH_CPU.
+// closed latch opens, a CompletableFuture completed once, then adds i to a shared atomic sum
+// (AtomicLong). complete wakes every waiting thread itself; a CountDownLatch wakes them one after
+// the other, each woken thread waking the next, which took twice as long (JOURNAL.md). Once the n
+// threads are started, main opens the latch (complete), joins each thread in order and prints the
+// sum. Default runtime: the scheduler of the virtual threads takes its number of carrier threads
+// from the processors the JVM sees (-XX:ActiveProcessorCount, set by the bench from BENCH_CPU); the
+// program does not read BENCH_CPU.
 
-import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.atomic.AtomicLong;
 
 public final class VirtualThreads {
-    static final CountDownLatch latch = new CountDownLatch(1);
+    static final CompletableFuture<Void> latch = new CompletableFuture<>();
     static final AtomicLong sum = new AtomicLong();
 
     static void task(long i) {
         try {
-            latch.await();
-        } catch (InterruptedException e) {
+            latch.get();
+        } catch (InterruptedException | ExecutionException e) {
             throw new IllegalStateException(e);
         }
         sum.addAndGet(i);
@@ -29,7 +32,7 @@ public final class VirtualThreads {
             long index = i;
             threads[i] = Thread.ofVirtual().start(() -> task(index));
         }
-        latch.countDown();
+        latch.complete(null);
         for (Thread thread : threads) {
             thread.join();
         }

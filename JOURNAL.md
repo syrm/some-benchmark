@@ -221,9 +221,9 @@ revcomp : IR identiques, bruit).
 Features gardées par algorithme et par langage, et portages essayés d'un langage à l'autre avec
 leurs mesures. Ce journal n'ajoute aucune règle (voir §5.4).
 
-> Les lignes qui disent « le programme multi » ou « le programme single » décrivent des
-> programmes opt qui reprennent un autre tableau. Selon la règle « jamais plus lent » du §5.4, ils
-> ne sont pas conformes (sauf pidigits) et leur optimisation est à retravailler.
+> Les programmes opt qui recopient leur single ou leur multi sont listés dans `opt-copies.txt` ;
+> le §5.4 ne les admet que si aucune famille ne gagne 3 %, essais et mesures consignés ici (état
+> du tableau ci-dessous : 2026-12-21).
 
 ### Ce que chaque benchmark exploite
 
@@ -232,17 +232,17 @@ donne), si bien que les threads libres prennent le reste quand une tâche est lo
 
 | Benchmark | Features utilisées |
 |---|---|
-| binarytrees | arbres d'une même profondeur groupés en blocs pris un par un ; une région par arbre en Tenor, un `FixedBufferAllocator` par thread vidé après chaque arbre en Zig (l'`ArenaAllocator`, protégé par des atomiques, est environ 4 fois plus lent), un `obstack` par thread en C ; allocateur par défaut ailleurs, avec `{.acyclic.}` sur le nœud en Nim (ORC ne cherche pas de cycle dans un arbre, -10 %) ; C# : le programme multi (ses blocs sur `Parallel.For` : 3,40 s contre 2,76 s, les workers et le ramasse-miettes de .NET se partagent les mêmes cœurs) |
-| fannkuchredux | `16 × BENCH_CPU` blocs de permutations pris un par un ; Tenor et Zig : le programme multi (les blocs dynamiques : 1,71 s contre 1,66 s en Tenor, 1,89 s contre 1,85 s en Zig) |
-| fasta | C, Java, C# et Tenor : la mise en forme du multi sur un pool, avec en Tenor l'alphabet en tableau de `struct Symbol` créé `new<aos>` (-4 % face à deux tableaux séparés ; `new<soa>` : +9 %), de même en C avec `struct Symbol` (-3,8 %, mais +8 % en Go et rien de net en C#, où il n'a pas été gardé) ; en C#, `RandomNext()` est inliné sur demande (`AggressiveInlining`, -3 %) ; Go, Zig, Rust et Nim : le programme multi. Une table indexée par l'état du générateur (139 968 entrées) remplacerait la recherche linéaire : elle change le travail, interdite pour tous (voir le critère) |
-| knucleotide | la table de la section single de son algorithme (annexe A) dans tous les langages. « Blocs » : les positions de chacune des 7 tâches (2 tables de fréquences, 5 motifs) coupées en `BENCH_CPU` blocs comptés chacun dans sa propre table, tous pris un par un dans une même file, les plus grands k d'abord ; puis les 7 tâches prises une par une, la plus grosse d'abord, chacune additionnant ses tables de blocs en une table complète et écrivant dans son propre tampon, affiché dans l'ordre : C, Rust, Zig, Go, Java et C# (mesure approchée à `BENCH_CPU=8`, 15 exécutions alternées, sans hyperfine : C 0,151 s contre 0,160 s pour le multi, Rust 0,257 contre 0,314, Zig 0,256 contre 0,320, Go 0,364 contre 0,391, Java 0,735 contre 0,768, ces deux derniers dans le bruit ; C# non mesuré, pas de toolchain). « Une tâche par k » (chaque tâche comptant sa table entière) essayé en C : 0,204 s, plus lent que le multi, la table k = 18 comptée sur un seul thread. Nim : le programme multi (non mesuré, pas de toolchain) |
+| binarytrees | blocs d'environ it / 8T arbres de chaque profondeur pris un par un, les plus profonds d'abord, l'arbre d'étirement parmi les tâches, l'arbre de longue durée fait d'abord par le thread principal : C, Nim, Tenor et Zig. Avec une région par arbre en Tenor, un `FixedBufferAllocator` par thread vidé après chaque arbre en Zig (l'`ArenaAllocator`, protégé par des atomiques, est environ 4 fois plus lent), un `obstack` par thread en C, `{.acyclic.}` sur le nœud en Nim (ORC ne cherche pas de cycle dans un arbre, -10 %). Copies du multi : Rust, Go et Java (pas d'arène standard ; blocs dynamiques de 0,98 à 1,07 × le multi, `sync.Pool` +64 % en Go) ; copie du single : C# (le ramasse-miettes par défaut arrête tous les threads) |
+| fannkuchredux | `256 × BENCH_CPU` blocs de permutations pris un par un : C#, Java, Tenor et Zig. Copies du multi : C, Rust, Go et Nim (les blocs dynamiques y font de 0,98 à 1,02 × le multi : chaque permutation coûte à peu près autant, le découpage statique est déjà équilibré) |
+| fasta | les séquences aléatoires par blocs de 16 384 lignes, en pipeline à trois étages simultanés : un thread tire le bloc k+1, le thread principal écrit le bloc k-1, et les threads libres choisissent les nucléotides du bloc k par séries de 256 lignes prises à un compteur atomique ; la répétition ALU reste sur le thread principal. En C#, `RandomNext()` est inliné sur demande (`AggressiveInlining`, -3 %). L'alphabet en tableau de structs n'est plus gardé nulle part. Une table indexée par l'état du générateur (139 968 entrées) remplacerait la recherche linéaire : elle change le travail, interdite pour tous (voir le critère) |
+| knucleotide | la table de la section single de son algorithme (annexe A) dans tous les langages. « Blocs » : les positions de chacune des 7 tâches (2 tables de fréquences, 5 motifs) coupées en `BENCH_CPU` blocs comptés chacun dans sa propre table, tous pris un par un dans une même file, les plus grands k d'abord ; le thread qui finit le dernier bloc d'une table additionne ses blocs et écrit ses lignes dans son propre tampon, affiché dans l'ordre : C, Rust, Zig, Java et Nim. En plus, k constant à la compilation dans la boucle de comptage (famille 2) : `always_inline` à un appel par k en C, générique sur k en Rust, `comptime` en Zig, paramètre `static` en Nim. Copies du multi : C#, Go et Tenor (les blocs : de 0,99 à 1,00 × le multi). « Une tâche par k » (chaque tâche comptant sa table entière) essayé en C : plus lent que le multi, la table k = 18 comptée sur un seul thread |
 | mandelbrot | `64 × BENCH_CPU` blocs de lignes pris un par un |
-| revcomp | les blocs de lignes du multi sur un pool en C (OpenMP) ; ailleurs le programme multi : trois séquences et un temps dominé par les entrées-sorties, un pool n'y gagne rien (mesuré en C# : 1,17 s contre 1,14 s ; en Java : 2,16 s contre 2,14 s) |
-| spectralnorm | les produits matrice-vecteur sur un pool en C (OpenMP), Java et C# ; Tenor : le programme multi (son pool : 1,21 s contre 1,17 s) ; en C#, `A(i, j)` est inliné sur demande (`AggressiveInlining`, -12 %) ; Rust, Go, Zig et Nim : le programme multi (pool persistant non codé, voir plus bas) |
-| bignums | les `4 × r` calculs (4 par répétition, répétitions indépendantes) pris un par un sur les threads standard (goroutines en Go), chacun avec ses propres entiers ; les lignes de la dernière répétition sont affichées ; l'arithmétique multiprécision reste celle du single |
-| jsonparse | les 10 analyses-parcours (analyseur écrit à la main) prises une par une, au plus `BENCH_CPU` threads ; chaque analyse construit son propre arbre, nœud par nœud avec l'allocation par défaut (plus d'arène en Zig) ; les totaux de la dernière sont affichés |
-| jsonserialize | les 10 constructions-écritures (arbre, sérialiseur et CRC-32 écrits à la main, la section single de son algorithme (annexe A)) prises une par une, au plus 10 threads ; le texte du dernier round est gardé ; le générateur du document devient propre à chaque thread en C (`_Thread_local`) et C# (`[ThreadStatic]`), un objet par document en Java (déjà local en Rust, Zig, Go et Nim) ; nœuds alloués un par un par l'allocateur par défaut partout, sans arène (Zig compris) |
-| nbody | disposition mémoire : `struct Body` dans le tableau en Tenor (-5 % ; `new<aos>` et `new<stack>` identiques, `new<soa>` 2,3 fois plus lent), structure de tableaux de `double` en Java (-9 %) ; C, Rust, Zig, Go, C# et Nim ont déjà des types valeur, et la structure de tableaux y a été essayée sans gain (Go et C# : dans le bruit ; Nim +5 %, C +28 %, Rust +73 %, Zig 2,1 fois plus lent : un struct laisse le compilateur traiter vx, vy, vz ensemble) |
+| revcomp | recouvrement : dès qu'une séquence est complète, des threads la remplissent et l'écrivent pendant que le thread principal compacte la suivante, attendus avant la séquence d'après : C, Rust et Java. Copies du multi : C#, Tenor, Go, Nim et Zig (le recouvrement y fait de 0,98 à 1,03 × le multi : trois séquences et un temps dominé par les entrées-sorties) |
+| spectralnorm | aucune : les 8 programmes sont des copies du multi. Threads créés une fois avec une barrière (C : `pthread_barrier` puis OpenMP, Rust, Java avec un `Phaser`, C#), pool de `std.Io.Threaded` en Zig, lignes prises à un compteur atomique en Go : de 0,98 à 1,08 × le multi ; Nim et Tenor n'ont pas de barrière standard (pool de Tenor : 1,21 s contre 1,17 s) ; `AggressiveInlining` sur `A(i, j)` en C# : sans gain, avec les threads créés une fois |
+| bignums | les répétitions l'une après l'autre ; dans chacune, ses 4 calculs indépendants sur les threads standard (goroutines en Go), chacun avec ses propres entiers ; les lignes de la dernière répétition sont affichées ; l'arithmétique multiprécision reste celle du single |
+| jsonparse | les 10 tours l'un après l'autre (§5.4) ; dans chacun, l'analyse reste séquentielle et le parcours du tableau des enregistrements est coupé en `BENCH_CPU` blocs, chacun sur son thread : C, Rust, Nim (avec `{.acyclic.}` sur le nœud) et Zig (avec un `FixedBufferAllocator` pour l'arbre, vidé après chaque tour : 0,449 × le single, contre 0,97 avec le parcours seul). Copies du single : C#, Go et Java (le parcours parallèle : de 0,99 à 1,00 × le single, l'analyse domine ; la paralléliser demanderait une passe de plus sur le texte), Tenor (parcours parallèle et régions plus lents) |
+| jsonserialize | les 10 tours l'un après l'autre (§5.4) ; dans chacun, le générateur tourne sur le thread principal et garde ses tirages, `BENCH_CPU` threads construisent chacun un bloc contigu d'enregistrements, et le sérialiseur écrit un tableau d'au moins PAR_MIN éléments par blocs, chacun dans son propre tampon, mis bout à bout dans l'ordre : C, Rust, Zig, Go, Java et C#. Nim : un thread par bloc construit, écrit puis libère son bloc (libérer un nœud depuis un autre thread passe par le chemin lent de l'allocateur de Nim). Tenor : l'arbre de chaque tour dans une région, libérée d'un coup après l'écriture (famille 7) |
+| nbody | disposition mémoire : `struct Body` dans le tableau en Tenor (-5 % ; `new<aos>` et `new<stack>` identiques, `new<soa>` 2,3 fois plus lent), `object` au lieu de `ref object` en Nim, structure de tableaux de `double` en Java (-9 %). Copies du single : C, Rust, Zig, Go et C# (types valeur déjà présents ou sans gain : `struct Body` en C# 0,994 × le single ; la structure de tableaux essayée sans gain : Go et C# dans le bruit, C +28 %, Rust +73 %, Zig 2,1 fois plus lent : un struct laisse le compilateur traiter vx, vy, vz ensemble ; Nim +5 %) |
 | pidigits | aucune : calcul séquentiel sur les entiers multiprécision écrits à la main, programme identique au single |
 | threadring, virtualthreads | pas de tableau optimisé : ce sont déjà des benchmarks de concurrence |
 
@@ -279,9 +279,11 @@ cœurs, alors qu'un thread léger sert quand des milliers de tâches attendent d
 Non portés, avec la raison :
 
 - **Le pool persistant** (des threads créés une fois et réutilisés, au lieu de threads créés
-  puis détruits à chaque produit ou séquence) en spectralnorm (Rust, Zig, Nim, Go) et en revcomp
-  (Rust, Zig, Nim, Go, Tenor) : environ 120 créations de thread pour une seconde de calcul en
-  spectralnorm, 9 en revcomp ; gain attendu sous 1 %, non codé par décision.
+  puis détruits à chaque produit ou séquence) en revcomp (Rust, Zig, Nim, Go, Tenor) : 9
+  créations de thread ; gain attendu sous 1 %, non codé par décision. En spectralnorm (environ
+  120 créations pour une seconde de calcul), il a été codé puis mesuré le 2026-12-21 : Rust
+  0,998 et Zig 0,994 × le multi, sans gain (section « Opt sans gain » plus bas) ; Go garde déjà
+  ses threads d'un produit à l'autre, et Nim n'a pas de barrière standard.
 - **L'arène réutilisée en Zig bignums** : les grands entiers sont réécrits en place et
   réalloués seulement quand ils grandissent ; gain attendu sous 1 %.
 - **Les arènes** en Rust, Go, Java et C# : aucune dans la bibliothèque standard. Java et
@@ -406,3 +408,219 @@ machine du banc (seuil de 3 % du §5.4).
   par un petit entier passent par `BigInteger.fromExact(k)`, ce qu'A.1 permet.
 - **Pièges du langage rencontrés** : `mask` est un mot réservé ; un `char` ne se compare qu'à un
   `char` (l'analyseur de jsonparse compare les octets à leurs codes ASCII).
+
+### BENCH_CPU de référence : 3 (2026-12-19)
+
+Le PC du banc (i7-8550U) a 4 cœurs physiques, 8 avec le SMT. `BENCH_CPU=8` épinglait donc les
+deux CPU logiques de chaque cœur, contre le §7 (un CPU logique par cœur). La référence passe à
+`BENCH_CPU=3` pour multi, opt et eco-multi, sur les cœurs 1 à 3, le cœur 0 laissé au système
+(SPEC §7, défaut du Makefile, README). single, eco-single et threadring restent à 1. Les mesures
+à 8 des 18 et 19/12 (fichiers `results-*-cpu8`) ne servent pas au rapport v1.8.
+
+### Opt Tenor : régions, et coût d'AtomicInt64 (2026-12-19)
+
+Mesures indicatives sur le PC du banc (tenorc 2026.12.40, 2 ou 3 exécutions chacune, sans
+hyperfine ; single sur le cœur 1, opt avec `BENCH_CPU=3` sur les cœurs 1 à 3), taille du banc.
+
+- **AtomicInt64** : sa seule présence dans le programme ralentit l'arithmétique de bignums de 40 %
+  (single 5,9 s ; single plus un `Thread` jamais lancé 6,2 s ; plus un `AtomicInt64` 8,4 s). Ce
+  n'est pas un coût général : le même ajout aux single de fasta, knucleotide, mandelbrot,
+  fannkuchredux et binarytrees ne change rien (±3 %, single seul et single plus `AtomicInt64`,
+  3 exécutions alternées). Cause non trouvée, propre à bignums (peut-être une décision du
+  compilateur sur les champs de `Big`). À 1 thread, les opt de fasta (+55 %) et knucleotide (+57 %)
+  sont plus lents que le single, mais leurs multi, sans atomique, le sont plus encore (+63 %, +80 %).
+  Ce n'est pas le découpage en blocs (corrigé le 2026-12-20, voir « Tenor : le code d'un `Thread`
+  est plus lent »).
+- **bignums** (famille 1) : les quatre calculs d'un tour répartis à l'avance sur min(T, 4) threads,
+  sans compteur atomique : 4,93 s contre 5,92 s en single (−17 %). L'ancienne version, au compteur
+  atomique, prenait 7,3 s. Les régions n'ont pas été essayées : l'arithmétique alloue peu (des
+  tableaux de limbs qui doublent).
+- **jsonserialize** (famille 7) : l'arbre de chaque tour dans une région, les listes en tableaux
+  doublés dans la région (une `ArrayList` garde son tableau dans le tas, refusé par REG020) :
+  5,25 s contre 6,9 s en single (−24 %). Il faut 768 octets de région par enregistrement (512
+  manquent) ; 1024 réservés.
+- **jsonparse** : aucune famille ne gagne 3 %, le programme opt est la copie du single. Régions
+  (famille 7, mêmes listes) : 5,54 s contre 5,40 s (+2,6 %) ; l'analyse séquentielle prend 4,1 s
+  des 5,7 s, et réserver une région plus grande coûte du temps (8 octets de région par octet de
+  texte : 5,6 s ; 16 : 6,6 s). Parcours parallèle (famille 1, ancien opt) : 15,6 s, et avec les
+  régions il est impossible (REG020 : un nœud de région ne passe pas à un autre thread). Les tours
+  en parallèle sont interdits par le §5.4.
+- **Régions, limites rencontrées** : une méthode qui range un objet de région dans un tableau reçu
+  en paramètre est refusée (REG025) : l'ajout aux listes est écrit en ligne ; un tableau de `struct`
+  demande un constructeur sans argument ; la syntaxe de remise à zéro d'une région n'a pas été
+  trouvée (`r.reset()`, `reset(r)` refusés).
+
+### Boucles d'événements exclues de threadring et virtualthreads (2026-12-19)
+
+Décision : une boucle d'événements n'est pas une tâche légère (SPEC §5.1). Elle n'appelle que des
+rappels, sur un seul thread ; une tâche légère est suspendue et reprise par un ordonnanceur, avec sa
+pile ou son état. Elle est exclue des deux algorithmes, aux tableaux langage pur comme écosystème.
+
+- **Nim** : absent de threadring et virtualthreads (multi et eco-multi). Sa bibliothèque standard
+  n'a que `asyncdispatch` (boucle d'événements) et `std/coro` (coroutines à pile, mais « API
+  instable », à activer par `-d:nimCoroutines`, sans canaux) ; un thread du noyau par tâche reste
+  exclu (§5.1). Les quatre programmes Nim sont supprimés.
+- **C, eco-multi** : libevent, libev et libuv (6 programmes) supprimés. libdill 2.14 (coroutines à
+  pile) a été essayé le 2026-12-19 puis retiré le 2026-12-20 : il n'est pas dans Debian sid, donc
+  sans usage mesurable (§6.2), comme libmill, libco, libaco, libtask et GNU Pth ; npth (7 dépendants,
+  tous de GnuPG) repose sur les threads du noyau. Décompte fait sur l'index `Packages` de sid main
+  amd64 du 2026-12-19, qui redonne les chiffres de libevent (67), libev (47) et libuv (43). C est
+  absent des deux algorithmes (niveau 4 : `ucontext` demanderait un ordonnanceur écrit à la main).
+  Mesures de l'essai libdill, pour mémoire : virtualthreads à n = 1 000 000, 4,5 s et 4 Gio de pic
+  RSS (une page touchée par coroutine), les piles découpées dans un seul `mmap` car une projection
+  par coroutine dépasse `vm.max_map_count` ; libdill 2.14 ne compile qu'avec clang et `-std=gnu17`.
+- **Restent** : C# (`async`, ordonnancé sur le pool de threads) et tokio (runtime multithread) :
+  des tâches sans pile propre, mais réparties par le runtime sur ses threads porteurs, pas une
+  boucle d'événements sur un thread.
+
+### Revue des résultats anormaux (2026-12-20)
+
+Relevé sur le run cpu8 du 2026-12-19, puis mesuré à nouveau à BENCH_CPU=3 sur le PC du banc
+(`taskset`, une mesure ou deux, hors hyperfine).
+
+- **nbody, C 1,7× plus lent que Zig et Rust** (même LLVM, même code) : avec des indices `int`, clang
+  laisse rouler la boucle des dix paires ; en `size_t`, comme Rust et Zig, il la déroule. single
+  1,37 s → 0,98 s (Zig 0,82 s). `-fno-math-errno` ne change rien (1,39 s). Corrigé dans single et opt.
+- **virtualthreads, Java 45 s** : le `CountDownLatch` réveille ses attentes l'une après l'autre,
+  chaque tâche réveillée réveillant la suivante. Avec un `CompletableFuture` complété une fois,
+  25,5 s → 13 s à n = 1 000 000 (3 cœurs). Reste 11,5 s dans les `join` : coût du runtime des threads
+  virtuels (montage et démontage des piles), pas du programme. Corrigé dans multi et eco-multi,
+  appels de A.15 mis à jour.
+- **binarytrees multi, C/Rust/Zig plus lents que leur single** : artefact de 8 threads sur 4 cœurs
+  SMT. À 3 cœurs, n = 19 : C single 9,6 s, multi 4,8 s ; Rust 6,3 s, Zig 5,1 s, Go 4,8 s, Java 1,4 s.
+  L'écart avec Java est celui de `malloc`/`free` nœud par nœud contre un ramasse-miettes, voulu par
+  A.2. `MALLOC_ARENA_MAX=1` : 50 s (les arènes par thread de glibc font déjà le travail). Pas de
+  changement.
+- **Tenor 2 à 2,5× plus rapide que C, Rust, Zig et Go** (fasta, mandelbrot, fannkuchredux) : le temps
+  croît avec n comme celui du C (fasta ×4, mandelbrot ×4, fannkuchredux ×11), la sortie est
+  identique, et le binaire n'embarque pas de table précalculée (`.rodata` de 22 Kio). tenorc
+  vectorise en SSE2 des boucles que clang laisse scalaires (mandelbrot : 94 instructions `pd`
+  contre 0) et garde la division exacte (`divsd`). Optimisation du compilateur, permise par §7.
+  Pas de changement.
+- **regexredux eco-multi, Rust et Tenor sans gain** : la tâche 0 (les cinq remplacements en chaîne)
+  prend 1,86 s sur 2,3 s en Rust ; à T = 3 elle est dans le premier bloc, et le découpage statique
+  de A.11 ne la sépare qu'à T ≥ 6. Le C gagne parce que ses comptages PCRE2 dominent. Pas de
+  changement.
+- **regexredux eco, Tenor 2× plus rapide que Rust** : les deux programmes sont idiomatiques
+  (`replace_all` de `regex` 1.11.1, sans `$` donc sans expansion) ; écart de moteur. Pas de changement.
+- **spectralnorm, Zig 2,5× plus lent que C** : ce sont les vérifications de `ReleaseSafe`. Avec
+  `+%`/`*%` (diagnostic seulement), 2,07 s → 1,06 s : les débordements comptent pour 1 s, les bornes
+  pour le reste (C 0,84 s). C'est le coût que §7 veut mesurer. Pas de changement.
+
+### eco-multi réduit aux tâches légères (2026-12-20)
+
+- **knucleotide et regexredux retirés d'eco-multi** (16 programmes). Le tableau n'avait que deux
+  benchmarks pouvant compter, trop peu pour un score ; knucleotide y refaisait le découpage du multi
+  avec la table standard, et regexredux n'y mesurait guère le parallélisme : sa tâche 0 (les cinq
+  remplacements) prend 1,86 s sur 2,3 s en Rust et reste sur un thread jusqu'à T = 6. Leurs
+  tableaux eco-single restent. eco-multi ne garde que threadring et virtualthreads, hors score, la
+  seule mesure des tâches légères de Rust (tokio).
+- **Résultats périmés** : le rapport lisait encore les résultats multi, single et opt de regexredux
+  et single et opt de zstd, du 2026-12-15, d'avant la suppression de ces tableaux (Nim et Zig y
+  devenaient partiels, par un programme regexredux multi disparu). Il ignore désormais les
+  résultats d'un tableau dont le dossier n'existe plus.
+- **Score du tableau eco-multi** (même jour, demande explicite) : threadring et virtualthreads, hors
+  score en langage pur, font le score d'eco-multi. Le tableau compare la même chose entre ses
+  langages (les tâches légères que chacun utilise vraiment) et a une référence, tokio. Deux
+  benchmarks seulement : un score des tâches légères, à ne comparer à aucun autre tableau.
+
+### Tenor : le code d'un `Thread` est plus lent (2026-12-20)
+
+knucleotide multi, Tenor 2,0× Rust (single : 1,4×). Mesures à la taille du multi (fasta 2 500 000),
+deux exécutions alternées, sans hyperfine :
+
+| Variante (Tenor) | 1 cœur |
+|---|---|
+| single | 2,87 s |
+| single plus un `Thread` jamais lancé | 2,80 s |
+| multi, `run()` des blocs appelé sur le thread principal | 2,87 s |
+| multi, un `Thread` (`BENCH_CPU=1`) | 4,60 s (+60 %) |
+| multi, table créée dans `run()` | 4,64 s |
+| multi, séquence copiée dans le thread | 4,77 s |
+
+Rust : single 2,00 s, multi à un thread 1,94 s. Le découpage en blocs ne coûte rien ; ni la table
+créée par le thread principal, ni la séquence partagée n'expliquent l'écart : c'est le même code,
+exécuté hors du thread principal. Même surcoût ailleurs : mandelbrot +31 % (1,26 s → 1,66 s,
+n = 4000), fasta +60 % (1,06 s → 1,69 s, n = 10 000 000). Profil (`perf`, sans symboles) : dans le
+thread, 23 % des échantillons sur un `xchg` (prise de verrou, suivie d'un `pthread_mutex_lock`)
+d'une fonction du runtime appelée depuis la boucle de comptage, avec des `lock inc`/`lock dec` de
+compteurs de références et des écritures d'un état du thread autour des appels. Le site d'appel
+exact n'est pas trouvé : `perf_event_paranoid` vaut 2 et refuse les piles d'appels. Cause probable
+dans le runtime ou le compilateur Tenor, pas dans le programme, qui suit A.7 comme les autres.
+
+### Opt non conformes plus lents que leur témoin (2026-12-21)
+
+Run de 30 manches du 2026-12-21 : 28 programmes opt sur 96 ne gagnent pas 3 % sur le meilleur
+single ou multi de leur langage (§5.4). Cinq sont plus lents que lui ; ratio opt / témoin et
+intervalle à 95 % :
+
+| Programme | Ratio | Analyse (code et rapport, sans nouvelle mesure) | Suite |
+|---|---|---|---|
+| jsonserialize nim-opt | 1,29 [1,27 ; 1,33] | 14,4 s de CPU pour 5,3 s de temps réel (single : 4,1 s de CPU). Les threads qui construisaient un bloc mouraient à la fin de la construction ; de nouveaux threads écrivaient, puis d'autres libéraient. L'allocateur de Nim a un tas par thread : chaque nœud était libéré par un autre thread que le sien, par le chemin lent entre tas. En C, la glibc rend un bloc à son arène depuis n'importe quel thread, d'où l'écart avec C (0,50). | Réécrit : un thread par bloc et par tour construit, écrit puis libère son bloc ; il alterne avec le thread principal par des `Channel` de la bibliothèque standard. Sortie identique au single (n = 0, 1, 5, 300, 3000 ; `BENCH_CPU` = 1, 2, 3, 8). À mesurer. |
+| spectralnorm c-opt | 1,08 [1,08 ; 1,08] | Boucles de calcul identiques à celles du multi dans l'assembleur de clang 23 (`-O3`). La seule différence est `pthread_barrier_wait`, qui endort les threads à chacun des 40 produits ; cette version n'avait jamais été chronométrée (2026-12-18). | Réécrit avec OpenMP (`omp parallel` créé une fois, `omp barrier`, qui attend activement avant de dormir), comme prévu pour C au début de ce journal. À mesurer ; s'il ne gagne pas 3 %, copie du multi. |
+| binarytrees csharp-opt | 1,05 [1,04 ; 1,08] | Le multi est déjà plus lent que le single (1,06 ; 8,9 s de CPU contre 6,45 s) : le ramasse-miettes par défaut (workstation) arrête tous les threads à chaque collecte. Le Server GC, qui collecte en parallèle, est un réglage du runtime que le §5.4 interdit ; .NET n'a pas d'arène standard. | Copie du single (`opt-copies.txt`). |
+| binarytrees java-opt | 1,05 [0,99 ; 1,07] | Les arbres d'étirement et de longue durée étaient faits pendant les petits arbres : vivants au fil des collectes jeunes, ils y étaient recopiés (978 Mio contre 905 au multi). C# avait le même défaut (612 Mio contre 440). | Réécrit : les deux grands arbres sur le thread principal seul, comme le multi, puis les blocs dynamiques. À mesurer ; s'il ne gagne pas 3 %, copie du multi. |
+| revcomp tenor-opt | 1,03 [1,03 ; 1,04] | Le recouvrement (remplir et écrire une séquence pendant que la suivante est compactée) ne couvre pas la dernière séquence, la moitié du travail, et ne remplit qu'avec T-1 threads pendant le recouvrement. Le temps est surtout lecture et écriture, comme dans les autres langages, dont l'opt est le multi ; le code d'un `Thread` Tenor est aussi plus lent (plus haut). | Copie du multi (`opt-copies.txt`). |
+
+Mesure de la table opt après ces changements (2026-12-21, 5 manches) :
+
+| Programme | Avant | Après | Suite |
+|---|---|---|---|
+| jsonserialize nim-opt | 1,29 | **0,447** [0,439 ; 0,449] | conforme : construire, écrire et libérer un bloc sur le même thread suffit |
+| spectralnorm c-opt (OpenMP) | 1,08 | 1,083 [1,082 ; 1,083] | même temps qu'avec `pthread_barrier_t` : la barrière n'était pas la cause. Copie du multi |
+| binarytrees java-opt (grands arbres d'abord) | 1,05 | 1,067 [0,869 ; 1,114] | aucun gain, intervalle très large. Copie du multi |
+| binarytrees csharp-opt (copie du single) | 1,05 | 0,993 [0,976 ; 1,043] | copie justifiée. Une mesure précédente, sur les mêmes binaires, donnait 1,082 [1,024 ; 1,102] : avec 5 manches, l'écart d'un programme C# à lui-même atteint 8 % sur cet algorithme |
+
+La première mesure de ce jour avait porté sur les anciens binaires : `make bench` et `make check` ne
+recompilent pas, il faut `make build ALGO=…` avant.
+
+### Opt à moins de 3 % de gain (2026-12-21)
+
+Cinq programmes opt gagnaient un peu, mais moins que les 3 % du §5.4 (ratios du run de 30 manches
+du 2026-12-21) :
+
+| Programme | Ratio | Familles restantes | Suite |
+|---|---|---|---|
+| fannkuchredux rust-opt | 0,982 [0,981 ; 0,983] | Blocs dynamiques (famille 1) : chaque permutation coûte à peu près autant, le découpage statique du multi est déjà équilibré. n est lu à l'exécution (pas de famille 2), la seule fonction chaude est déjà inlinée, les tableaux sont locaux, rien n'est boxé. | Copie du multi. |
+| binarytrees go-opt | 0,975 [0,972 ; 0,980] | `sync.Pool` (famille 7) : +64 % (plus haut). Pas d'arène standard en Go, `GOGC` interdit. | Copie du multi. |
+| spectralnorm java-opt | 0,979 [0,973 ; 0,984] | Threads créés une fois et `Phaser` (famille 1). Le JIT inline déjà `A(i, j)` ; aucune autre famille ne s'applique en Java. | Copie du multi. |
+| revcomp csharp-opt | 0,976 [0,974 ; 0,978] | Recouvrement (famille 1) ; un pool `Parallel.For` : 1,17 s contre 1,14 s (plus haut). Temps dominé par les entrées-sorties. | Copie du multi. |
+| jsonparse zig-opt | 0,972 [0,968 ; 0,977] | Famille 7 jamais essayée : un `FixedBufferAllocator` pour l'arbre, vidé après chaque tour au lieu de libérer nœud par nœud (l'`ArenaAllocator` de Zig, à opérations atomiques, était 4 fois plus lent en binarytrees). Tampon de 16 octets par octet de texte, réservé une fois par `page_allocator` : seules les pages touchées sont résidentes. | Réécrit ; sortie vérifiée (`make check`, `make verify` à 100 000). Mesuré le 2026-12-21 (table opt, 5 manches) : **0,449 [0,447 ; 0,450]** × zig-single, conforme. |
+
+### Opt sans gain : copies du témoin (2026-12-21)
+
+Opt dont le ratio au meilleur single ou multi de leur langage était entre 0,98 et 1,02 au run de
+30 manches du 2026-12-21 (`report.html`). Chacun n'utilisait qu'une famille, et
+les autres n'ont rien à y gagner ; ils deviennent des copies de leur témoin, avec un en-tête qui
+renvoie ici et une ligne dans `opt-copies.txt`. Tous recompilés, `make check` passe.
+
+| Programme | Ratio [IC 95 %] | Famille essayée | Autres familles |
+|---|---|---|---|
+| fannkuchredux c-opt | 1,015 [1,013 ; 1,021] | Blocs de permutations pris un par un | Chaque permutation coûte à peu près autant : le découpage statique du multi est déjà équilibré. n lu à l'exécution, tableaux locaux de type primitif, aucune allocation (comme Rust, Tenor et Zig, déjà copiés) |
+| fannkuchredux go-opt | 0,988 [0,987 ; 0,989] | idem | idem |
+| fannkuchredux nim-opt | 0,986 [0,985 ; 0,986] | idem | idem |
+| knucleotide csharp-opt | 0,997 [0,991 ; 1,002] | Blocs des 7 tables pris un par un, chaque table additionnée par le thread qui finit son dernier bloc | Table déjà en tableaux d'entiers (familles 3 et 6) ; `AggressiveInlining` sur `Code(byte)` : -0,4 % ; pas d'arène standard |
+| knucleotide go-opt | 0,990 [0,988 ; 0,992] | idem | Go ne peut qu'interdire l'inlining ; `sync.Pool` rendrait des tables à vider comme des neuves |
+| knucleotide tenor-opt | 1,003 [1,002 ; 1,005] | idem | Ni contrôle de l'inlining ni aliasing en Tenor ; quelques tables, rien pour une région |
+| revcomp go-opt | 0,989 [0,976 ; 0,997] | Recouvrement du remplissage et de la compaction | Temps dominé par les entrées-sorties, trois séquences (comme C# et Tenor, déjà copiés) |
+| revcomp nim-opt | 1,012 [1,010 ; 1,014] | idem | idem |
+| revcomp zig-opt | 0,988 [0,986 ; 0,989] | idem | idem |
+| binarytrees rust-opt | 0,989 [0,988 ; 0,990] | Blocs d'arbres pris un par un, les deux grands arbres parmi les tâches | Pas d'arène dans la bibliothèque standard de Rust |
+| spectralnorm rust-opt | 0,998 [0,995 ; 0,999] | Threads créés une fois, `Barrier` | Environ 120 créations de thread pour une seconde de calcul ; `A(i, j)` déjà inliné |
+| spectralnorm zig-opt | 0,994 [0,993 ; 0,996] | Pool de `std.Io.Threaded` | idem |
+| spectralnorm go-opt | 0,997 [0,996 ; 0,999] | Lignes prises par 4 à un compteur atomique | Les goroutines tournent déjà sur des threads gardés par le runtime |
+| spectralnorm csharp-opt | 1,015 [0,979 ; 1,047] | Threads créés une fois, `Barrier`, et `AggressiveInlining` sur `A(i, j)` | Les deux ensemble ne gagnent rien |
+| nbody csharp-opt | 0,994 [0,994 ; 0,995] | `struct Body` (famille 3) ; structure de tableaux dans le bruit | Un pas dépend du précédent, dix paires : rien à paralléliser (comme C, Go, Rust et Zig, déjà copiés) |
+
+Les trois opt de jsonparse suivent, copies du single :
+
+| Programme | Ratio [IC 95 %] | Famille essayée | Autres familles |
+|---|---|---|---|
+| jsonparse csharp-opt | 1,000 [0,995 ; 1,007] | Parcours des enregistrements en `BENCH_CPU` blocs parallèles | L’analyse, séquentielle, domine ; les tours ne peuvent pas être parallèles (§5.4). Pas d’arène standard, réglage du ramasse-miettes interdit |
+| jsonparse go-opt | 0,987 [0,982 ; 0,990] | idem | idem |
+| jsonparse java-opt | 0,990 [0,963 ; 1,001] | idem | idem |
+
+Rust (0,917) et C (0,952) gagnent avec le même découpage, leur parcours pèse plus dans le tour.
+Paralléliser l’analyse elle-même demanderait une passe de plus sur le texte pour trouver le
+début des enregistrements : plus d’opérations, donc un autre travail (critère du §5.4). Décision du
+2026-12-21 : pas de pré-balayage, copies du single.

@@ -1,13 +1,16 @@
-// reverse-complement, opt table (SPEC.md §5.4, annex A.12): the single program's algorithm and
-// structure (the whole input read into one buffer by allocRemaining, each sequence compacted in
-// place after its header line, one COMP lookup per nucleotide read from the end, each sequence
-// written in one writeAll), with standard threads in a free split (family 1) and processing
-// overlapped with the splitting into lines, which opt allows: once a sequence is complete, a thread
-// fills and writes it, with its header, while the main thread compacts the next one; each such
-// thread is joined before the next starts, so the output keeps the input's order. The output lines
-// of a sequence are split into contiguous runs, one per thread, the calling thread taking the last.
-// At most BENCH_CPU threads: T-1 fill a sequence while the main thread compacts the next, T fill
-// the last one; with one, everything runs in turn on the main thread.
+// reverse-complement, opt table (SPEC.md §5.4, annex A.12): a copy of the multi program, as §5.4
+// allows when no family gains 3 %; the trials and their measurements are in JOURNAL.md. Filling
+// and writing a sequence while the main thread compacts the next (family 1) took 0.988 × the
+// multi's time on the bench machine: the time goes to reading and writing, and three sequences
+// leave little to overlap (the same in C# and Tenor, JOURNAL.md). There is no structure to
+// lay out, no call to inline and nothing allocated per item. The multi's description follows.
+//
+// reverse-complement, multi table (SPEC.md, annex A.12): the single program's algorithm (the whole
+// input read into one buffer by allocRemaining, each sequence compacted in place after its header
+// line, one COMP lookup per nucleotide read from the end, each sequence written in one writeAll),
+// with the output of each sequence filled by T threads (BENCH_CPU, std.Thread.spawn then join for
+// each sequence), thread t taking the contiguous output lines L*t/T to L*(t+1)/T. Reading,
+// splitting into lines and writing stay on the main thread.
 
 const std = @import("std");
 
@@ -34,32 +37,25 @@ fn threads(environ: *std.process.Environ.Map) !usize {
     return std.Thread.getCpuCount();
 }
 
-// Writes header, then the reverse complement of seq filled by nt threads, the calling one included.
-fn flush(out: *std.Io.Writer, header: []const u8, seq: []const u8, nt: usize) !void {
+// running: one handle per thread, T in all.
+fn flush(out: *std.Io.Writer, seq: []const u8, running: []std.Thread) !void {
     const lines = (seq.len + LINE - 1) / LINE;
     const buffer = try std.heap.c_allocator.alloc(u8, seq.len + lines);
     defer std.heap.c_allocator.free(buffer);
-    const helpers = try std.heap.c_allocator.alloc(std.Thread, nt - 1);
-    defer std.heap.c_allocator.free(helpers);
+    const nt = running.len;
     {
         var spawned: usize = 0;
-        defer for (helpers[0..spawned]) |t| t.join();
-        while (spawned < helpers.len) : (spawned += 1) {
-            helpers[spawned] = try std.Thread.spawn(.{}, fill, .{ seq, buffer, lines * spawned / nt, lines * (spawned + 1) / nt });
+        defer for (running[0..spawned]) |t| t.join();
+        while (spawned < nt) : (spawned += 1) {
+            running[spawned] = try std.Thread.spawn(.{}, fill, .{ seq, buffer, lines * spawned / nt, lines * (spawned + 1) / nt });
         }
-        fill(seq, buffer, lines * (nt - 1) / nt, lines);
     }
-    try out.writeAll(header);
     try out.writeAll(buffer);
 }
 
-// The writer thread: flush, its result kept for the main thread.
-fn writeSeq(result: *anyerror!void, out: *std.Io.Writer, header: []const u8, seq: []const u8, nt: usize) void {
-    result.* = flush(out, header, seq, nt);
-}
-
 pub fn main(init: std.process.Init) !void {
-    const nt = try threads(init.environ_map);
+    const running = try std.heap.c_allocator.alloc(std.Thread, try threads(init.environ_map));
+    defer std.heap.c_allocator.free(running);
     for (&comp, 0..) |*c, i| c.* = @intCast(i);
     for ("ACBDGHKMNSRUTWVYacbdghkmnsrutwvy", "TGVHCDMKNSYAAWBRTGVHCDMKNSYAAWBR") |f, t| comp[f] = t;
     var stdin_buffer: [1 << 16]u8 = undefined;
@@ -69,40 +65,22 @@ pub fn main(init: std.process.Init) !void {
     var stdout_buffer: [1 << 16]u8 = undefined;
     var stdout_writer = std.Io.File.stdout().writerStreaming(init.io, &stdout_buffer);
     const out = &stdout_writer.interface;
-    // The current sequence: its header line in input[header..start], compacted in
-    // input[start..end]; null before the first header line.
-    var seq: ?struct { header: usize, start: usize, end: usize } = null;
-    // The thread that fills and writes the previous sequence, and its result.
-    var writer: ?std.Thread = null;
-    var written: anyerror!void = {};
+    // The sequence being read, compacted in input[start..end]; null before the first header line.
+    var seq: ?struct { start: usize, end: usize } = null;
     var pos: usize = 0;
     while (pos < input.len) {
         const eol = std.mem.findScalarPos(u8, input, pos, '\n') orelse input.len;
         const next = @min(eol + 1, input.len);
         if (input[pos] == '>') {
-            if (seq) |s| {
-                if (writer) |w| {
-                    w.join();
-                    writer = null;
-                    try written;
-                }
-                if (nt > 1) {
-                    writer = try std.Thread.spawn(.{}, writeSeq, .{ &written, out, input[s.header..s.start], input[s.start..s.end], nt - 1 });
-                } else {
-                    try flush(out, input[s.header..s.start], input[s.start..s.end], 1);
-                }
-            }
-            seq = .{ .header = pos, .start = next, .end = next };
+            if (seq) |s| try flush(out, input[s.start..s.end], running);
+            try out.writeAll(input[pos..next]);
+            seq = .{ .start = next, .end = next };
         } else if (seq) |*s| {
             @memmove(input[s.end..][0 .. eol - pos], input[pos..eol]);
             s.end += eol - pos;
         }
         pos = next;
     }
-    if (writer) |w| {
-        w.join();
-        try written;
-    }
-    if (seq) |s| try flush(out, input[s.header..s.start], input[s.start..s.end], nt);
+    if (seq) |s| try flush(out, input[s.start..s.end], running);
     try out.flush();
 }

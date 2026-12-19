@@ -1,25 +1,26 @@
-// jsonparse, table opt (SPEC.md §5.4 and annex A.5), Go, no library. The single's algorithm: the
-// program writes the document of n records itself as compact JSON (members in alphabetical order,
-// every string through an escaping function, numbers in the standard library's shortest form) into
-// a byte slice, then 10 times, one round after the other: parses the text with a hand-written
-// recursive-descent parser (one function per kind of value) into a tree of nodes allocated one by
-// one (the dynamic type of a node is its kind; objects: slice of (key, node) pairs in text order,
-// arrays: slice of nodes, strings decoded into their own buffer), walks the tree recursively and
-// leaves it to the garbage collector. Prints the length of the text and the counters summed over
-// the 10 walks.
-// One feature of §5.4, family 1: the walk of an array of at least parMin elements (the records) is
-// split into BENCH_CPU contiguous blocks, each walked by its own goroutine, and their counters are
-// added. The parser stays sequential. The nodes are already values where Go allows it (pairs and
-// items inline in their slices), and Go has no inlining directive but //go:noinline (family 4).
+// jsonparse, opt table (SPEC.md §5.4, annex A.5): a copy of the single program, as §5.4 allows
+// when no family gains 3 %; the trials and their measurements are in JOURNAL.md. The walk of the
+// records split into BENCH_CPU blocks, each on its own goroutine (family 1), took 0.987 × the
+// single's time on the bench machine: the parse, sequential, takes most of the time, and the
+// rounds may not run in parallel (§5.4). Splitting the parse itself would need an extra pass
+// over the text to find where the records start, which is more work. Go has no standard arena
+// (family 7), and GOGC is runtime tuning, which §5.4 forbids. The single's description follows.
+//
+// jsonparse, table single (SPEC.md, annex A.5), Go, no library. The program writes the document of
+// n records itself as compact JSON (members in alphabetical order, every string through an escaping
+// function, numbers in the standard library's shortest form) into a byte slice, then 10 times:
+// parses the text with a hand-written recursive-descent parser (one function per kind of value)
+// into a tree of nodes allocated one by one (the dynamic type of a node is its kind; objects: slice
+// of (key, node) pairs in text order, arrays: slice of nodes, strings decoded into their own
+// buffer), walks the tree recursively and leaves it to the garbage collector. Prints the length of
+// the text and the counters summed over the 10 walks.
 package main
 
 import (
 	"fmt"
 	"math"
 	"os"
-	"runtime"
 	"strconv"
-	"sync"
 	"unicode/utf8"
 )
 
@@ -430,48 +431,23 @@ func parse(text []byte) node {
 
 // ---- The walk ----
 
-// parMin is the smallest array whose elements are walked by several goroutines.
-const parMin = 256
-
 type counters struct {
 	objects, arrays, strings, stringBytes, trues uint64
 	integers, quarters                           int64
 }
 
-// visit is the walk of the single; with t > 1, the elements of a large array are split into t
-// contiguous blocks, each walked by its own goroutine (sums: the same in any order).
-func (c *counters) visit(n node, t int) {
+func (c *counters) visit(n node) {
 	switch n := n.(type) {
 	case *objectNode:
 		c.objects++
 		for _, m := range n.members {
 			c.stringBytes += uint64(len(m.key))
-			c.visit(m.value, t)
+			c.visit(m.value)
 		}
 	case *arrayNode:
 		c.arrays++
-		if t > 1 && len(n.items) >= parMin {
-			size := (len(n.items) + t - 1) / t
-			parts := make([]counters, (len(n.items)+size-1)/size)
-			var wg sync.WaitGroup
-			for b := range parts {
-				block := n.items[b*size : min((b+1)*size, len(n.items))]
-				wg.Go(func() {
-					var p counters // allocated by this goroutine: no cache line shared with the other blocks
-					for _, v := range block {
-						p.visit(v, 1)
-					}
-					parts[b] = p
-				})
-			}
-			wg.Wait()
-			for _, p := range parts {
-				c.add(p)
-			}
-			return
-		}
 		for _, v := range n.items {
-			c.visit(v, t)
+			c.visit(v)
 		}
 	case *stringNode:
 		c.strings++
@@ -485,24 +461,6 @@ func (c *counters) visit(n node, t int) {
 	}
 }
 
-func (c *counters) add(p counters) {
-	c.objects += p.objects
-	c.arrays += p.arrays
-	c.strings += p.strings
-	c.stringBytes += p.stringBytes
-	c.trues += p.trues
-	c.integers += p.integers
-	c.quarters += p.quarters
-}
-
-// threads returns BENCH_CPU when it holds a positive number, else the processors available.
-func threads() int {
-	if t, err := strconv.Atoi(os.Getenv("BENCH_CPU")); err == nil && t > 0 {
-		return t
-	}
-	return runtime.NumCPU()
-}
-
 func main() {
 	n := uint64(1000)
 	if len(os.Args) > 1 {
@@ -512,12 +470,11 @@ func main() {
 			os.Exit(2)
 		}
 	}
-	t := threads()
 	text := document(n)
 	var c counters
 	for range 10 {
 		tree := parse(text)
-		c.visit(tree, t)
+		c.visit(tree)
 	}
 	fmt.Printf("bytes=%d objects=%d arrays=%d strings=%d stringBytes=%d trues=%d integers=%d quarters=%d\n",
 		10*len(text), // the bytes of the 10 analyses

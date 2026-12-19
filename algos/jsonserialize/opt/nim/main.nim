@@ -7,17 +7,17 @@
 # the CRC-32 (IEEE, hand-written on a 256-entry table) of the last one.
 # Features of §5.4. Family 1, inside each round, with BENCH_CPU threads of std/typedthreads and
 # contiguous blocks of records: the generator runs on the main thread, in order, and keeps its
-# draws (as fasta's multi does); each thread builds one block of records from them, appended in
-# order to the records array. The serializer splits an array of at least ParMin elements into
-# blocks, each written by its own thread into its own string, appended in order to the text. The
-# records are freed by the threads in the blocks they were built in. The threads reach the tree
-# through pointers only, and no two threads touch a node at the same time. Family 7: the node type
-# is {.acyclic.} (a tree has no cycle), so ORC never takes a node as a cycle candidate, whose lists
-# are per thread.
-# Not verified: written without a Nim toolchain.
+# draws (as fasta's multi does). Each thread builds one block of records from them; the main
+# thread puts them in order in the records array of the tree; the same thread then writes its
+# block into its own string, appended in order to the text, and at last frees its block. The
+# threads and the main thread take turns through the Channels of the standard library. Nim's
+# allocator has one heap per thread: a node freed by the thread that allocated it goes back to its
+# heap directly, where a node freed by any other thread takes the slow path between heaps (the
+# earlier opt, which built, wrote and freed with three sets of threads, took 1.29 × the single's
+# time on the bench machine, JOURNAL.md). The threads reach the tree through pointers only, and no
+# two threads touch a node at the same time. Family 7: the node type is {.acyclic.} (a tree has no
+# cycle), so ORC never takes a node as a cycle candidate.
 import std/[cpuinfo, os, strutils, typedthreads]
-
-const ParMin = 256 # the smallest array whose elements are written and freed by several threads
 
 type
   Kind = enum
@@ -42,20 +42,16 @@ type
     d: ptr seq[uint32]
     k: int
 
-  BuildJob = object
+  # A thread and its block of records first ..< last, whose draws start at draws[start].
+  Worker = object
     draws: ptr seq[uint32]
-    start: int # the first draw of the block
-    first, last: int # its records
-    part: ptr seq[Node]
-
-  WriteJob = object
-    elems: ptr seq[Node]
+    start: int
     first, last: int
-    output: ptr string
-
-  FreeJob = object
-    elems: ptr seq[Node]
-    first, last: int
+    part: seq[Node]        # its records, made by its thread
+    records: ptr seq[Node] # the records array of the tree, filled by the main thread
+    text: string           # its records written
+    go: Channel[int]       # from the main thread: write, then free
+    done: ptr Channel[int] # to the main thread: built, written, freed
 
 proc lo(j, t, len: int): int =
   # Block j of the t contiguous blocks of 0 ..< len: lo(j) ..< lo(j + 1).
@@ -103,34 +99,6 @@ proc record(src: var Draws, i: int): Node =
     tags.elems.add(Node(kind: kString, s: "t" & $(src.next() mod 50)))
   result.members.add(("tags", tags))
 
-proc buildBlock(job: BuildJob) {.thread.} =
-  var src = Draws(d: job.draws, k: job.start)
-  for i in job.first ..< job.last:
-    job.part[].add(src.record(i))
-
-proc build(n, t: int): Node =
-  var g = Gen(state: 42)
-  var draws: seq[uint32]
-  var starts = newSeq[int](t + 1) # the first draw of each block, then the end
-  for j in 0 ..< t:
-    starts[j] = draws.len
-    for i in lo(j, t, n) ..< lo(j + 1, t, n):
-      g.drawRecord(draws)
-  starts[t] = draws.len
-  var parts = newSeq[seq[Node]](t)
-  var threads = newSeq[Thread[BuildJob]](t)
-  for j in 0 ..< t:
-    createThread(threads[j], buildBlock, BuildJob(draws: addr draws, start: starts[j],
-      first: lo(j, t, n), last: lo(j + 1, t, n), part: addr parts[j]))
-  joinThreads(threads)
-  let records = Node(kind: kArray)
-  for j in 0 ..< t:
-    for k in 0 ..< parts[j].len:
-      records.elems.add(move(parts[j][k]))
-  result = Node(kind: kObject)
-  result.members.add(("count", Node(kind: kInt, i: int64(n))))
-  result.members.add(("records", records))
-
 const Hex = "0123456789abcdef"
 
 proc jsonString(output: var string, s: string) =
@@ -173,61 +141,46 @@ proc serialize(output: var string, n: Node) =
       output.serialize(n.members[k][1])
     output.add('}')
 
-proc writeBlock(job: WriteJob) {.thread.} =
-  for k in job.first ..< job.last:
-    if k > 0: job.output[].add(',')
-    job.output[].serialize(job.elems[][k])
+proc work(w: ptr Worker) {.thread.} =
+  # Builds the block, writes it, frees it: every node of the block is allocated and freed here.
+  var src = Draws(d: w.draws, k: w.start)
+  for i in w.first ..< w.last:
+    w.part.add(src.record(i))
+  w.done[].send(0)
+  discard w.go.recv()
+  for k in w.first ..< w.last:
+    if k > 0: w.text.add(',')
+    w.text.serialize(w.records[][k])
+  w.done[].send(0)
+  discard w.go.recv()
+  for k in w.first ..< w.last:
+    w.records[][k] = nil
+  w.part = @[] # the last references: frees the records
+  w.text = ""
+  w.done[].send(0)
 
-proc writeTree(output: var string, n: Node, t: int) =
-  # The single's serializer; with t > 1, the elements of a large array are split into t
-  # contiguous blocks, each written by its own thread into its own string, appended in order.
-  case n.kind
-  of kArray:
-    output.add('[')
-    if t > 1 and n.elems.len >= ParMin:
-      var parts = newSeq[string](t)
-      var threads = newSeq[Thread[WriteJob]](t)
-      for j in 0 ..< t:
-        createThread(threads[j], writeBlock, WriteJob(elems: addr n.elems,
-          first: lo(j, t, n.elems.len), last: lo(j + 1, t, n.elems.len), output: addr parts[j]))
-      joinThreads(threads)
-      for j in 0 ..< t:
-        output.add(parts[j])
+proc wait(done: var Channel[int], t: int) =
+  for j in 0 ..< t:
+    discard done.recv()
+
+proc writeDoc(output: var string, root: Node, workers: var seq[Worker], done: var Channel[int]) =
+  # The single's serializer for the root object; its array, the records, is written by the
+  # threads that made them, each into its own string, appended in order.
+  output.add('{')
+  for k in 0 ..< root.members.len:
+    if k > 0: output.add(',')
+    output.jsonString(root.members[k][0])
+    output.add(':')
+    let value = root.members[k][1]
+    if value.kind == kArray:
+      output.add('[')
+      for w in workers.mitems: w.go.send(0)
+      done.wait(workers.len)
+      for w in workers: output.add(w.text)
+      output.add(']')
     else:
-      for k in 0 ..< n.elems.len:
-        if k > 0: output.add(',')
-        output.writeTree(n.elems[k], t)
-    output.add(']')
-  of kObject:
-    output.add('{')
-    for k in 0 ..< n.members.len:
-      if k > 0: output.add(',')
-      output.jsonString(n.members[k][0])
-      output.add(':')
-      output.writeTree(n.members[k][1], t)
-    output.add('}')
-  else: output.serialize(n)
-
-proc freeBlock(job: FreeJob) {.thread.} =
-  for k in job.first ..< job.last:
-    job.elems[][k] = nil # the last reference: frees the record
-
-proc release(n: Node, t: int) =
-  # With t > 1, the elements of a large array are freed by t threads, in the contiguous blocks of
-  # build, so that each thread frees what one thread allocated; the rest of the tree goes with
-  # its root.
-  case n.kind
-  of kArray:
-    if t > 1 and n.elems.len >= ParMin:
-      var threads = newSeq[Thread[FreeJob]](t)
-      for j in 0 ..< t:
-        createThread(threads[j], freeBlock, FreeJob(elems: addr n.elems,
-          first: lo(j, t, n.elems.len), last: lo(j + 1, t, n.elems.len)))
-      joinThreads(threads)
-  of kObject:
-    for k in 0 ..< n.members.len:
-      release(n.members[k][1], t)
-  else: discard
+      output.serialize(value)
+  output.add('}')
 
 proc crc32(text: string): uint32 =
   # CRC-32 (IEEE): the table of the reflected polynomial 0xEDB88320, then one step per byte.
@@ -242,6 +195,42 @@ proc crc32(text: string): uint32 =
     crc = table[int((crc xor uint32(ord(o))) and 0xFF)] xor (crc shr 8)
   crc xor 0xFFFFFFFF'u32
 
+proc round(n, t: int): string =
+  # One round: the tree built, written into the returned text, then dropped.
+  var g = Gen(state: 42)
+  var draws: seq[uint32]
+  var starts = newSeq[int](t) # the first draw of each block
+  for j in 0 ..< t:
+    starts[j] = draws.len
+    for i in lo(j, t, n) ..< lo(j + 1, t, n):
+      g.drawRecord(draws)
+  var done: Channel[int]
+  done.open()
+  let records = Node(kind: kArray)
+  var workers = newSeq[Worker](t)
+  var threads = newSeq[Thread[ptr Worker]](t)
+  for j in 0 ..< t:
+    workers[j].draws = addr draws
+    workers[j].start = starts[j]
+    workers[j].first = lo(j, t, n)
+    workers[j].last = lo(j + 1, t, n)
+    workers[j].records = addr records.elems
+    workers[j].done = addr done
+    workers[j].go.open()
+    createThread(threads[j], work, addr workers[j])
+  done.wait(t)
+  for j in 0 ..< t:
+    for k in 0 ..< workers[j].part.len:
+      records.elems.add(workers[j].part[k])
+  let root = Node(kind: kObject)
+  root.members.add(("count", Node(kind: kInt, i: int64(n))))
+  root.members.add(("records", records))
+  result.writeDoc(root, workers, done)
+  for w in workers.mitems: w.go.send(0)
+  joinThreads(threads)
+  for w in workers.mitems: w.go.close()
+  done.close()
+
 proc threadCount(): int =
   # BENCH_CPU when it holds a positive number, else the processors available.
   result = try: parseInt(getEnv("BENCH_CPU")) except ValueError: 0
@@ -253,12 +242,9 @@ proc main() =
   var bytes = 0
   var last = ""
   for r in 0 ..< 10:
-    let tree = build(n, t)
-    var text = ""
-    text.writeTree(tree, t)
+    var text = round(n, t)
     bytes += text.len
     last = move(text)
-    release(tree, t)
   echo "bytes=", bytes, " crc32=", crc32(last)
 
 main()

@@ -1,9 +1,15 @@
-// spectral-norm, opt table (SPEC.md §5.4, annex A.13): the single's algorithm (A(i, j) divided for
-// each element, one scalar sum per row in the order j = 0 … n-1) and its vectors u, v, tmp, with
-// family 1 only: the T = BENCH_CPU POSIX threads are created once instead of once per product. Each
-// keeps the multi's block of contiguous rows [n*t/T, n*(t+1)/T) for the 40 products and waits for the
-// other threads at the POSIX barrier (pthread_barrier_t) before the next product. The dot products
-// and the output are computed on the main thread as in the single, so the result does not depend on T.
+// spectral-norm, opt table (SPEC.md, §5.4 and annex A.13): a copy of the multi program, as §5.4
+// allows when no family gains 3 %; the trials and their measurements are in JOURNAL.md. The one
+// family 1 gain open to it, threads created once and a barrier between the 40 products, took
+// 1.08 × the multi's time on the bench machine both with pthread_barrier_t and with an OpenMP team
+// and its barrier; the compiler already inlines A(i, j) (family 4). The multi's description and
+// build follow.
+//
+// spectral-norm, multi table (SPEC.md, annex A.13): the single's algorithm (A(i, j) divided for each
+// element, one scalar sum per row in the order j = 0 … n-1), with each of the 40 matrix-vector
+// products split into T = BENCH_CPU blocks of contiguous rows [n*t/T, n*(t+1)/T), one POSIX thread per
+// block, created then joined for every product (pthread_create, pthread_join). The dot products and
+// the output are computed on the main thread as in the single, so the result does not depend on T.
 
 #include <math.h>
 #include <pthread.h>
@@ -11,34 +17,17 @@
 #include <stdlib.h>
 #include <unistd.h>
 
-typedef struct { int n, from, to; double *u, *v, *tmp; } Job;
-
-static pthread_barrier_t barrier;
+typedef struct { int n, from, to, transposed; const double *v; double *out; } Block;
 
 static double A(int i, int j) { return 1.0 / ((i + j) * (i + j + 1) / 2 + i + 1); }
 
 // Rows from..to-1 of A·v (Aᵗ·v if transposed).
-static void rows(const Job *job, const double *v, double *out, int transposed) {
-    for (int i = job->from; i < job->to; i++) {
+static void *rows(void *arg) {
+    const Block *b = arg;
+    for (int i = b->from; i < b->to; i++) {
         double s = 0.0;
-        for (int j = 0; j < job->n; j++) s += (transposed ? A(j, i) : A(i, j)) * v[j];
-        out[i] = s;
-    }
-}
-
-// One round: tmp = A·u, v = Aᵗ·tmp, tmp = A·v, u = Aᵗ·tmp, each product finished by every thread
-// before the next starts.
-static void *worker(void *arg) {
-    const Job *job = arg;
-    for (int r = 0; r < 10; r++) {
-        rows(job, job->u, job->tmp, 0);
-        pthread_barrier_wait(&barrier);
-        rows(job, job->tmp, job->v, 1);
-        pthread_barrier_wait(&barrier);
-        rows(job, job->v, job->tmp, 0);
-        pthread_barrier_wait(&barrier);
-        rows(job, job->tmp, job->u, 1);
-        pthread_barrier_wait(&barrier);
+        for (int j = 0; j < b->n; j++) s += (b->transposed ? A(j, i) : A(i, j)) * b->v[j];
+        b->out[i] = s;
     }
     return NULL;
 }
@@ -50,19 +39,27 @@ static int threads(void) {
     return t > 0 ? t : (int)sysconf(_SC_NPROCESSORS_ONLN);
 }
 
+static void product(int n, int nt, const double *v, double *out, int transposed) {
+    pthread_t th[nt];
+    Block blocks[nt];
+    for (int t = 0; t < nt; t++) {
+        blocks[t] = (Block){n, (int)((long)n * t / nt), (int)((long)n * (t + 1) / nt), transposed, v, out};
+        if (pthread_create(&th[t], NULL, rows, &blocks[t])) abort();
+    }
+    for (int t = 0; t < nt; t++) pthread_join(th[t], NULL);
+}
+
 int main(int argc, char **argv) {
     int n = argc > 1 ? atoi(argv[1]) : 5500;
     int nt = threads();
     double *u = malloc(n * sizeof *u), *v = calloc(n, sizeof *v), *tmp = calloc(n, sizeof *tmp);
     for (int i = 0; i < n; i++) u[i] = 1.0;
-    pthread_t th[nt];
-    Job jobs[nt];
-    if (pthread_barrier_init(&barrier, NULL, nt)) abort();
-    for (int t = 0; t < nt; t++) {
-        jobs[t] = (Job){n, (int)((long)n * t / nt), (int)((long)n * (t + 1) / nt), u, v, tmp};
-        if (pthread_create(&th[t], NULL, worker, &jobs[t])) abort();
+    for (int r = 0; r < 10; r++) {
+        product(n, nt, u, tmp, 0);
+        product(n, nt, tmp, v, 1);
+        product(n, nt, v, tmp, 0);
+        product(n, nt, tmp, u, 1);
     }
-    for (int t = 0; t < nt; t++) pthread_join(th[t], NULL);
     double vBv = 0.0, vv = 0.0;
     for (int i = 0; i < n; i++) {
         vBv += u[i] * v[i];

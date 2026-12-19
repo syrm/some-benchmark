@@ -1,20 +1,24 @@
-// spectral-norm, opt table (SPEC.md §5.4, annex A.13): the single's algorithm (A(i, j) divided for
-// each element, one scalar sum per row in the order j = 0 … n-1) and its vectors u, v, tmp, with two
-// families. Family 1: the T = BENCH_CPU System.Threading.Thread are created once instead of once per
-// product; each keeps the multi's block of contiguous rows [n*t/T, n*(t+1)/T) for the 40 products,
-// writes its rows straight into the output vector, then waits for the other threads at a standard
-// barrier (System.Threading.Barrier) before the next product. Family 4: A(i, j) is inlined on
-// request (AggressiveInlining, -12 % in the earlier C# program, JOURNAL.md). The dot products and the
-// output are computed on the main thread as in the single, so the result does not depend on T; it is
-// printed with 9 decimals ("F9" rounds the exact binary value since .NET Core 3.0, SPEC.md §4.7).
+// spectral-norm, opt table (SPEC.md §5.4, annex A.13): a copy of the multi program, as §5.4
+// allows when no family gains 3 %; the trials and their measurements are in JOURNAL.md. With
+// threads created once and a standard Barrier (family 1), and A(i, j) inlined on request
+// (AggressiveInlining, family 4), the 40 matrix-vector products took 1.015 × the multi's time
+// on the bench machine: about 120 thread creations for a second of computing (JOURNAL.md). The
+// two together gained nothing; the vectors are already arrays of double (families 3 and
+// 6). The multi's description follows.
+//
+// spectral-norm, multi table (SPEC.md, annex A.13): the single's algorithm (A(i, j) divided for each
+// element, one scalar sum per row in the order j = 0 … n-1), with each of the 40 matrix-vector
+// products split into T = BENCH_CPU blocks of contiguous rows [n*t/T, n*(t+1)/T), one
+// System.Threading.Thread per block, started then joined for every product. The dot products and
+// the output are computed on the main thread as in the single, so the result does not depend on T;
+// it is printed with 9 decimals ("F9" rounds the exact binary value since .NET Core 3.0, SPEC.md
+// §4.7).
 
 using System.Globalization;
-using System.Runtime.CompilerServices;
 
 public static class Program
 {
     // int, as C: (i+j)(i+j+1) overflows past n = 23170, far above the sizes of bench-sizes.txt.
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     static double A(int i, int j) => 1.0 / ((i + j) * (i + j + 1) / 2 + i + 1);
 
     // T: BENCH_CPU when it holds a positive integer, else the number of logical processors.
@@ -41,35 +45,32 @@ public static class Program
         }
     }
 
+    static void Product(int nt, double[] v, double[] output, bool transposed)
+    {
+        int n = v.Length;
+        var workers = new Thread[nt];
+        for (int t = 0; t < nt; t++)
+        {
+            int from = (int)((long)n * t / nt), to = (int)((long)n * (t + 1) / nt);
+            workers[t] = new Thread(() => Rows(v, output, from, to, transposed));
+            workers[t].Start();
+        }
+        foreach (var w in workers) w.Join();
+    }
+
     public static void Main(string[] args)
     {
         int n = args.Length > 0 ? int.Parse(args[0], CultureInfo.InvariantCulture) : 5500;
         int nt = Threads();
         double[] u = new double[n], v = new double[n], tmp = new double[n];
         Array.Fill(u, 1.0);
-        // Each product's writes are visible to the next one's reads: SignalAndWait is a full fence.
-        using var barrier = new Barrier(nt);
-        var workers = new Thread[nt];
-        for (int t = 0; t < nt; t++)
+        for (int r = 0; r < 10; r++)
         {
-            int from = (int)((long)n * t / nt), to = (int)((long)n * (t + 1) / nt);
-            workers[t] = new Thread(() =>
-            {
-                for (int r = 0; r < 10; r++)
-                {
-                    Rows(u, tmp, from, to, false);
-                    barrier.SignalAndWait();
-                    Rows(tmp, v, from, to, true);
-                    barrier.SignalAndWait();
-                    Rows(v, tmp, from, to, false);
-                    barrier.SignalAndWait();
-                    Rows(tmp, u, from, to, true);
-                    barrier.SignalAndWait();
-                }
-            });
-            workers[t].Start();
+            Product(nt, u, tmp, false);
+            Product(nt, tmp, v, true);
+            Product(nt, v, tmp, false);
+            Product(nt, tmp, u, true);
         }
-        foreach (var w in workers) w.Join();
         double vbv = 0.0, vv = 0.0;
         for (int i = 0; i < n; i++)
         {

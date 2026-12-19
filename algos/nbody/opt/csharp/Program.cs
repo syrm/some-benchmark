@@ -1,14 +1,17 @@
-// nbody, opt table (SPEC.md §5.4): the single program (csharp-single) with its bodies as value
-// types (family 3, memory layout, which annex A.9 names for C#): `struct Body` instead of a class,
-// the seven doubles of each body stored in the array itself rather than behind a reference to the
-// heap. A structure of arrays was within the noise of this array of structs (JOURNAL.md). Each
-// step needs the one before and has only ten pairs, too little to share between threads (family 1).
+// nbody, opt table (SPEC.md §5.4, annex A.9): a copy of the single program, as §5.4 allows
+// when no family gains 3 %; the trials and their measurements are in JOURNAL.md. Bodies as
+// value types (struct Body, family 3) took 0.994 × the single's time on the bench machine,
+// and a structure of arrays was within the noise (JOURNAL.md). Each step needs the one before
+// and has only ten pairs, too little to share between threads (family 1); n is read at run
+// time (family 2); nothing is boxed nor allocated in the loop (families 6 and 7). The single's
+// description follows.
 //
-// As in the single: five bodies (the Sun, Jupiter, Saturn, Uranus, Neptune), seven doubles each.
-// The Sun gets the opposite of the total momentum, then n steps of 0.01: the pair loop i < j with
-// one square root per pair updates the velocities, then every position moves. The energy is
-// printed with 9 decimals before and after ("F9", rounded from the exact binary value since .NET
-// Core 3.0). Every sum and product is grouped as in the annex.
+// nbody, single table (SPEC.md, annex A.9), on one thread. Five bodies (the Sun, Jupiter, Saturn,
+// Uranus, Neptune), each an object of class Body with seven doubles, in an array. The Sun gets the
+// opposite of the total momentum, then n steps of 0.01: the pair loop i < j with one square root
+// per pair updates the velocities, then every position moves. The energy is printed with 9
+// decimals before and after ("F9", rounded from the exact binary value since .NET Core 3.0). Every
+// sum and product is grouped as in the annex.
 
 using System.Globalization;
 
@@ -18,7 +21,7 @@ public static class Program
     const double SolarMass = 4 * PI * PI;
     const double DaysPerYear = 365.24;
 
-    struct Body
+    sealed class Body
     {
         public double X, Y, Z, Vx, Vy, Vz, Mass;
     }

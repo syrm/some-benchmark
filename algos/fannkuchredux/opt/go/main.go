@@ -1,14 +1,18 @@
-// fannkuch-redux, opt table (SPEC.md §5.4, annex A.3): the single's algorithm and arrays (each
-// permutation copied into perm and flipped element by element, [16]int32 values), with family 1
-// only, a dynamic split: the n! permutations, numbered in the single's counting order, are cut into
-// 256 blocks of contiguous indices per goroutine, which T = BENCH_CPU goroutines (sync.WaitGroup)
-// take one after the other from an atomic counter (sync/atomic), so that a goroutine done early
-// takes the blocks left. Each block rebuilds the generator state at its first index (factorial
-// number system), as the multi does; the sign of a permutation's flips in the checksum follows its
-// global index, and the integer sums make the output independent of the split. The other families
-// have nothing to give here: the arrays are already values of a primitive type on the stack,
-// nothing is allocated per permutation (sync.Pool), and Go can only forbid inlining and has no
-// aliasing annotation.
+// fannkuch-redux, opt table (SPEC.md §5.4, annex A.3): a copy of the multi program, as §5.4
+// allows when no family gains 3 %; the trials and their measurements are in JOURNAL.md. Blocks
+// of permutations taken one by one from an atomic counter (family 1) took 0.988 × the multi's
+// time on the bench machine: every permutation costs about the same, so the multi's static
+// split is already balanced. n is read at run time (family 2), the arrays are already local
+// values of a primitive type (families 3, 5 and 6), and nothing is allocated per permutation
+// (family 7). The multi's description follows.
+//
+// fannkuch-redux, multi table (SPEC.md, annex A.3): the single's algorithm, with the n! permutations
+// numbered in its counting order and split into T = BENCH_CPU contiguous blocks of indices
+// [n!*t/T, n!*(t+1)/T) (64-bit bounds), one goroutine per block, started once and awaited with a
+// sync.WaitGroup. Each goroutine rebuilds the generator state at the first index of its block
+// (factorial number system), then flips each permutation element by element in [16]int32 arrays
+// as the single does; the sign of a permutation's flips in the checksum follows its global index.
+// The checksums are added and the maximums combined on the main goroutine.
 package main
 
 import (
@@ -17,11 +21,10 @@ import (
 	"runtime"
 	"strconv"
 	"sync"
-	"sync/atomic"
 )
 
-// block is bloc(first, last) of the annex (multi table): the checksum and maximum flips of the
-// permutations of indices first .. last-1.
+// block is bloc(first, last) of the annex: the checksum and maximum flips of the permutations of
+// indices first .. last-1.
 func block(n int, first, last int64) (int64, int32) {
 	var checksum int64
 	var maxFlips int32
@@ -109,27 +112,12 @@ func main() {
 	for i := 2; i <= n; i++ {
 		total *= int64(i)
 	}
-	// 256 blocks per goroutine: the goroutines end within one block (1/256 of a share) of each
-	// other, and rebuilding the state at a block start costs only a few hundred moves.
-	blocks := nt * 256
-	var next atomic.Int64
 	checksums := make([]int64, nt)
 	maxFlips := make([]int32, nt)
 	var wg sync.WaitGroup
 	for t := range nt {
 		wg.Go(func() {
-			var c int64
-			var m int32
-			for {
-				b := next.Add(1) - 1
-				if b >= blocks {
-					break
-				}
-				bc, bm := block(n, total*b/blocks, total*(b+1)/blocks)
-				c += bc
-				m = max(m, bm)
-			}
-			checksums[t], maxFlips[t] = c, m
+			checksums[t], maxFlips[t] = block(n, total*t/nt, total*(t+1)/nt)
 		})
 	}
 	wg.Wait()

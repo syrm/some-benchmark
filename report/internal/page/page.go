@@ -1,6 +1,7 @@
 // Package page builds report.html: the last `make bench` results (bin/results*-cpuN.json, .size,
 // .slow...) of every algorithm in one self-contained HTML page, one row per benchmark, one column
-// per language, each cell the best program of that language, ranked in its row. The data of the
+// per language, each cell the program of that language (in écosystème, the
+// geometric mean of its libraries), ranked in its row by template.html (SPEC §10). The data of the
 // report.html of every git tag is embedded too, so that the page can show the earlier versions.
 package page
 
@@ -20,7 +21,7 @@ import (
 )
 
 // Version of the report, shown on the page.
-const Version = "1.7"
+const Version = "1.8"
 
 // Langs are the languages, in the order of the columns: key and name.
 var Langs = [][2]string{{"tenor", "Tenor"}, {"c", "C"}, {"rust", "Rust"}, {"zig", "Zig"}, {"nim", "Nim"},
@@ -59,9 +60,20 @@ type Data struct {
 	Toolchains []Toolchain          `json:"toolchains"`
 	Tables     Tables               `json:"tables"`
 	LangInfo   map[string]*LangInfo `json:"langInfo"`
-	Source     *WebSource           `json:"source"`
-	History    []Tagged             `json:"history"`
+	// LangInfoByTable is LangInfo for the rows of each table.
+	LangInfoByTable map[string]map[string]*LangInfo `json:"langInfoByTable,omitempty"`
+	Source          *WebSource                      `json:"source"`
+	History         []Tagged                        `json:"history"`
+	// Startup is, for each table, the row of the programs that do nothing (algos/startup, SPEC §9.3),
+	// shown under the table as a landmark and never ranked: the multi row for the tables run on
+	// BENCH_CPU cores (multi, opt, eco-multi), the single row for those run on one (single, eco-single).
+	Startup map[string]*Row `json:"startup,omitempty"`
+	// Spec is SPEC.md rendered to HTML (specHTML), shown by the page at #spec.
+	Spec string `json:"spec,omitempty"`
 }
+
+// StartupAlgo is the algorithm of the programs that do nothing (SPEC §9.3).
+const StartupAlgo = "startup"
 
 // Build gathers the data of the page from root (the directory of algos/), for the CPU budget cpu
 // ("" : results without one).
@@ -71,12 +83,18 @@ func Build(root, cpu string) (*Data, error) {
 		suffix = "-cpu" + cpu
 	}
 	byTable := map[string][]*Row{}
+	startup := map[string]*Row{}
 	var all []*Row
 	var newest time.Time
 	for _, table := range tableNames {
 		rows, t, err := tableRows(root, table, suffix)
 		if err != nil {
 			return nil, err
+		}
+		// The programs that do nothing are no row of the grid (Startup).
+		if i := slices.IndexFunc(rows, func(r *Row) bool { return r.Algo == StartupAlgo }); i >= 0 {
+			startup[table] = rows[i]
+			rows = slices.Delete(rows, i, i+1)
 		}
 		byTable[table] = rows
 		all = append(all, rows...)
@@ -132,6 +150,12 @@ func Build(root, cpu string) (*Data, error) {
 				}
 				p.Note = note
 				p.Excluded = excluded[r.Algo+" "+p.Name]
+				if v := optVerdict(r, p.Name); v != nil {
+					p.Opt = optText(v)
+					if v.Status == "not-faster" && p.Excluded == "" {
+						p.Excluded = p.Opt
+					}
+				}
 				if s, ok := shares[p.Name]; ok {
 					p.Foreign = &Shares{Pct: s.Foreign, Unknown: s.Unknown, Libs: s.Libs}
 				}
@@ -139,19 +163,43 @@ func Build(root, cpu string) (*Data, error) {
 		}
 	}
 
-	var rows []infoRow
-	for _, r := range all {
-		ir := infoRow{env: r.Env.Get}
-		for _, p := range r.Programs {
-			ir.progs = append(ir.progs, infoProgram{p.Lang, p.Build, p.Run})
+	// The build and run summary of each language: over every table (older pages), and per table, so
+	// that the tooltip of a column gives the threads and pinning of the table shown.
+	infoRows := func(rows []*Row) []infoRow {
+		var out []infoRow
+		for _, r := range rows {
+			ir := infoRow{algo: r.Algo, env: r.Env.Get}
+			for _, p := range r.Programs {
+				ir.progs = append(ir.progs, infoProgram{p.Lang, p.Build, p.Run})
+			}
+			out = append(out, ir)
 		}
-		rows = append(rows, ir)
+		return out
 	}
-	d.LangInfo = langInfo(rows)
+	d.LangInfo = langInfo(infoRows(all))
+	d.LangInfoByTable = map[string]map[string]*LangInfo{}
+	for table, rows := range byTable {
+		if len(rows) > 0 {
+			d.LangInfoByTable[table] = langInfo(infoRows(rows))
+		}
+	}
 
 	if err := attachSources(root, all); err != nil {
 		return nil, err
 	}
+	if len(startup) > 0 {
+		d.Startup = map[string]*Row{}
+		for table, from := range map[string]string{"multi": "multi", "opt": "multi", "eco-multi": "multi", "single": "single", "eco-single": "single"} {
+			if r := startup[from]; r != nil {
+				d.Startup[table] = r
+			}
+		}
+	}
+	spec, err := specHTML(root)
+	if err != nil {
+		return nil, err
+	}
+	d.Spec = spec
 	d.Source = webSource(root)
 	d.History = taggedReports(root)
 	return d, nil

@@ -16,7 +16,7 @@ import (
 )
 
 // foreign profiles every program of the algorithms with perf, on the sizes and with the pinning of
-// bench, and writes into ALGO/bin/foreign.json the share of its CPU time (every thread and child
+// bench, and writes into results/ALGO/foreign.json the share of its CPU time (every thread and child
 // process) spent in libraries of other languages.
 func (c *config) foreign(names []string) error {
 	if _, err := exec.LookPath("perf"); err != nil {
@@ -26,11 +26,17 @@ func (c *config) foreign(names []string) error {
 		return err
 	}
 	for _, name := range names {
+		if name == startupAlgo {
+			continue // nothing to profile: no library, a few milliseconds
+		}
 		s, err := c.open(name)
 		if err != nil {
 			return err
 		}
 		if err := s.readSizes(); err != nil {
+			return err
+		}
+		if err := os.MkdirAll(s.algo.Results, 0o755); err != nil {
 			return err
 		}
 		var lines bytes.Buffer // one JSON line {label: profile} a program
@@ -40,25 +46,25 @@ func (c *config) foreign(names []string) error {
 				return err
 			}
 		}
-		if err := foreign.Merge(&lines, filepath.Join(s.algo.Bin, "foreign.json"), os.Stderr); err != nil {
+		if err := foreign.Merge(&lines, filepath.Join(s.algo.Results, "foreign.json"), os.Stderr); err != nil {
 			return err
 		}
-		if err := writeJSON(filepath.Join(s.algo.Bin, "foreign-fp.json"), fps); err != nil {
+		if err := writeJSON(filepath.Join(s.algo.Results, "foreign-fp.json"), fps); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-// foreignFingerprints reads ALGO/bin/foreign-fp.json: for each program of foreign.json, the
+// foreignFingerprints reads results/ALGO/foreign-fp.json: for each program of foreign.json, the
 // fingerprint of what its profile was made from (see foreignTable). Without foreign.json, none.
 func (s *session) foreignFingerprints() map[string]string {
 	fps, profiled := map[string]string{}, map[string]json.RawMessage{}
-	b, err := os.ReadFile(filepath.Join(s.algo.Bin, "foreign.json"))
+	b, err := os.ReadFile(filepath.Join(s.algo.Results, "foreign.json"))
 	if err != nil || json.Unmarshal(b, &profiled) != nil {
 		return fps
 	}
-	b, _ = os.ReadFile(filepath.Join(s.algo.Bin, "foreign-fp.json"))
+	b, _ = os.ReadFile(filepath.Join(s.algo.Results, "foreign-fp.json"))
 	json.Unmarshal(b, &fps)
 	for label, fp := range fps {
 		if _, ok := profiled[label]; !ok && !strings.HasPrefix(fp, leftOut) {

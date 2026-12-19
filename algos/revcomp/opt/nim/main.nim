@@ -1,13 +1,16 @@
-# reverse-complement, opt table (SPEC.md §5.4, annex A.12): the single program's algorithm and
-# structure (the whole input read into one string by readAll, each sequence compacted in place
-# after its header line, one COMP lookup per nucleotide read from the end, each sequence written in
-# one write), with standard threads in a free split (family 1) and processing overlapped with the
-# splitting into lines, which opt allows: once a sequence is complete, a thread fills and writes
-# it, with its header, while the main thread compacts the next one; each such thread is joined
-# before the next starts, so the output keeps the input's order. The output lines of a sequence
-# are split into contiguous runs, one per thread, the calling thread taking the last. At most
-# BENCH_CPU threads: T-1 fill a sequence while the main thread compacts the next, T fill the last
-# one; with one, everything runs in turn on the main thread.
+# reverse-complement, opt table (SPEC.md §5.4, annex A.12): a copy of the multi program, as §5.4
+# allows when no family gains 3 %; the trials and their measurements are in JOURNAL.md. Filling
+# and writing a sequence while the main thread compacts the next (family 1) took 1.012 × the
+# multi's time on the bench machine: the time goes to reading and writing, and three sequences
+# leave little to overlap (the same in C# and Tenor, JOURNAL.md). There is no structure to
+# lay out, no call to inline and nothing allocated per item. The multi's description follows.
+#
+# reverse-complement, multi table (SPEC.md, annex A.12): the single program's algorithm (the whole
+# input read into one string by readAll, each sequence compacted in place after its header line,
+# one COMP lookup per nucleotide read from the end, each sequence written in one write), with the
+# output of each sequence filled by T threads (BENCH_CPU, std/typedthreads, created then joined for
+# each sequence), thread t taking the contiguous output lines L*t/T to L*(t+1)/T. Reading,
+# splitting into lines and writing stay on the main thread.
 
 import std/[cpuinfo, os, strutils, typedthreads]
 
@@ -24,13 +27,9 @@ proc fill(dna: openArray[char], output: var openArray[char], first, last: int) =
       output[i + l] = comp[ord(dna[n - 1 - i])]
     output[stop + l] = '\n'
 
-type
-  Job = object
-    input, output: ptr string # the sequence is input[start ..< stop]
-    start, stop, first, last: int
-  Task = object # a complete sequence: its header line input[header ..< start], then input[start ..< stop]
-    input: ptr string
-    header, start, stop, nt: int
+type Job = object
+  input, output: ptr string # the sequence is input[start ..< stop]
+  start, stop, first, last: int
 
 proc run(job: Job) {.thread.} =
   fill(job.input[].toOpenArray(job.start, job.stop - 1), job.output[], job.first, job.last)
@@ -40,24 +39,15 @@ proc threads(): int =
   result = try: parseInt(getEnv("BENCH_CPU")) except ValueError: 0
   if result <= 0: result = max(countProcessors(), 1)
 
-# Writes the header line, then the reverse complement of the sequence filled by task.nt threads,
-# the calling one included.
-proc flush(task: Task) =
-  let nt = task.nt
-  let lines = (task.stop - task.start + LINE - 1) div LINE
-  var output = newStringUninit(task.stop - task.start + lines)
-  var helpers = newSeq[Thread[Job]](nt - 1)
+proc flush(input: var string, start, stop, nt: int) =
+  let lines = (stop - start + LINE - 1) div LINE
+  var output = newStringUninit(stop - start + lines)
+  var workers = newSeq[Thread[Job]](nt)
   for t in 0 ..< nt:
-    let job = Job(input: task.input, output: addr output, start: task.start, stop: task.stop,
-      first: lines * t div nt, last: lines * (t + 1) div nt)
-    if t + 1 < nt: createThread(helpers[t], run, job)
-    else: run(job)
-  joinThreads(helpers)
-  stdout.write(task.input[][task.header ..< task.start])
+    createThread(workers[t], run, Job(input: addr input, output: addr output, start: start,
+      stop: stop, first: lines * t div nt, last: lines * (t + 1) div nt))
+  joinThreads(workers)
   stdout.write(output)
-
-proc writeSeq(task: Task) {.thread.} =
-  flush(task)
 
 proc main() =
   let nt = threads()
@@ -66,33 +56,25 @@ proc main() =
   for i in 0 ..< 256: comp[i] = chr(i)
   for i in 0 ..< Nucleotides.len: comp[ord(Nucleotides[i])] = Complements[i]
   var input = stdin.readAll()
-  # The current sequence: its header line in input[header ..< start], compacted in
-  # input[start ..< stop]; header < 0 before the first header line.
-  var header = -1
-  var start, stop, pos = 0
-  # The thread that fills and writes the previous sequence, while writing.
-  var writer: Thread[Task]
-  var writing = false
+  # The sequence being read, compacted in input[start ..< stop]; start < 0 before the first
+  # header line.
+  var start = -1
+  var stop = 0
+  var pos = 0
   while pos < input.len:
     var eol = input.find('\n', pos)
     if eol < 0: eol = input.len
     let next = min(eol + 1, input.len)
     if input[pos] == '>':
-      if header >= 0:
-        if writing: joinThread(writer)
-        writing = nt > 1
-        let task = Task(input: addr input, header: header, start: start, stop: stop, nt: max(nt - 1, 1))
-        if writing: createThread(writer, writeSeq, task)
-        else: flush(task)
-      header = pos
+      if start >= 0: flush(input, start, stop, nt)
+      stdout.write(input[pos ..< next])
       start = next
       stop = next
-    elif header >= 0:
+    elif start >= 0:
       moveMem(addr input[stop], addr input[pos], eol - pos)
       stop += eol - pos
     pos = next
-  if writing: joinThread(writer)
-  if header >= 0: flush(Task(input: addr input, header: header, start: start, stop: stop, nt: nt))
+  if start >= 0: flush(input, start, stop, nt)
   stdout.flushFile()
 
 main()

@@ -1,26 +1,32 @@
-# fannkuch-redux, opt table (SPEC.md §5.4, annex A.3): the single's algorithm and arrays (each
-# permutation copied into perm and flipped element by element), with family 1 only, a dynamic split:
-# the n! permutations, numbered in the single's counting order, are cut into 256 blocks of
-# contiguous indices per thread, which T = BENCH_CPU threads (std/typedthreads) take one after the
-# other from an atomic counter (std/atomics), so that a thread done early takes the blocks left.
-# Each block rebuilds the generator state at its first index (factorial number system), as the
-# multi does; the sign of a permutation's flips in the checksum follows its global index, and the
-# integer sums make the output independent of the split.
+# fannkuch-redux, opt table (SPEC.md §5.4, annex A.3): a copy of the multi program, as §5.4
+# allows when no family gains 3 %; the trials and their measurements are in JOURNAL.md. Blocks
+# of permutations taken one by one from an atomic counter (family 1) took 0.986 × the multi's
+# time on the bench machine: every permutation costs about the same, so the multi's static
+# split is already balanced. n is read at run time (family 2), the arrays are already local
+# values of a primitive type (families 3, 5 and 6), and nothing is allocated per permutation
+# (family 7). The multi's description follows.
+#
+# fannkuch-redux, multi table (SPEC.md, annex A.3): the single's algorithm, with the n! permutations
+# numbered in its counting order and split into T = BENCH_CPU contiguous blocks of indices
+# [n!*t/T, n!*(t+1)/T) (64-bit bounds), one thread per block (std/typedthreads), created once and
+# joined. Each thread rebuilds the generator state at the first index of its block (factorial
+# number system), then flips each permutation element by element as the single does; the sign of a
+# permutation's flips in the checksum follows its global index. The checksums are added and the
+# maximums combined on the main thread.
 
-import std/[atomics, cpuinfo, os, strutils, typedthreads]
+import std/[cpuinfo, os, strutils, typedthreads]
 
 type
   Totals = object
     checksum: int64
     maxFlips: int32
-  Worker = object
+  Job = object
     n: int
-    total, blocks: int64
-    next: ptr Atomic[int64]
+    first, last: int64
     res: Totals
 
 proc bloc(n: int; first, last: int64): Totals =
-  ## bloc(first, last) of the annex (multi table): the permutations of indices first .. last-1.
+  ## bloc(first, last) of the annex: the permutations of indices first .. last-1.
   if first >= last: return
   var perm, perm1, count: array[16, int32]
   for i in 0 ..< n: perm1[i] = int32(i)
@@ -62,13 +68,8 @@ proc bloc(n: int; first, last: int64): Totals =
       dec r
     inc p
 
-proc work(w: ptr Worker) {.thread.} =
-  while true:
-    let b = w.next[].fetchAdd(1, moRelaxed)
-    if b >= w.blocks: return
-    let totals = bloc(w.n, w.total * b div w.blocks, w.total * (b + 1) div w.blocks)
-    w.res.checksum += totals.checksum
-    w.res.maxFlips = max(w.res.maxFlips, totals.maxFlips)
+proc run(job: ptr Job) {.thread.} =
+  job.res = bloc(job.n, job.first, job.last)
 
 proc threadCount(): int =
   ## T of the annex: BENCH_CPU when it holds a positive integer, else the logical processors.
@@ -83,21 +84,17 @@ proc main() =
   let nt = threadCount()
   var total = 1'i64
   for i in 2 .. n: total *= int64(i)
-  # 256 blocks per thread: the threads end within one block (1/256 of a share) of each other, and
-  # rebuilding the state at a block start costs only a few hundred moves.
-  let blocks = 256 * int64(nt)
-  var next: Atomic[int64]
-  var workers = newSeq[Worker](nt)
-  var running = newSeq[Thread[ptr Worker]](nt)
+  var jobs = newSeq[Job](nt)
+  var running = newSeq[Thread[ptr Job]](nt)
   for t in 0 ..< nt:
-    workers[t] = Worker(n: n, total: total, blocks: blocks, next: addr next)
-    createThread(running[t], work, addr workers[t])
+    jobs[t] = Job(n: n, first: total * int64(t) div int64(nt), last: total * int64(t + 1) div int64(nt))
+    createThread(running[t], run, addr jobs[t])
   joinThreads(running)
   var checksum = 0'i64
   var maxFlips = 0'i32
-  for w in workers:
-    checksum += w.res.checksum
-    maxFlips = max(maxFlips, w.res.maxFlips)
+  for job in jobs:
+    checksum += job.res.checksum
+    maxFlips = max(maxFlips, job.res.maxFlips)
   stdout.write($checksum & "\nPfannkuchen(" & $n & ") = " & $maxFlips & "\n")
 
 main()

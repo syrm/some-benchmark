@@ -1,12 +1,17 @@
-// spectral-norm, opt table (SPEC.md §5.4, annex A.13): the single's algorithm (A(i, j) divided for
-// each element, one scalar sum per row in the order j = 0 … n-1) and its vectors u, v, tmp, with
-// family 1 only: each of the 40 matrix-vector products is shared by T = BENCH_CPU goroutines, started
-// then waited (sync.WaitGroup) as in the multi, but each takes the next chunk of 4 rows from an
-// atomic counter instead of a fixed block, so a goroutine that the runtime starts late does fewer
-// rows. The goroutines already run on the OS threads the runtime keeps from one product to the next:
-// the threads created once of the Rust opt are the Go multi's default. The dot products and the
-// output are computed on the main goroutine as in the single, so the result does not depend on T.
-// Every product added to a sum is converted with float64(), which forbids Go to fuse them into a
+// spectral-norm, opt table (SPEC.md §5.4, annex A.13): a copy of the multi program, as §5.4
+// allows when no family gains 3 %; the trials and their measurements are in JOURNAL.md. With
+// rows taken by chunks of 4 from an atomic counter (family 1), the 40 matrix-vector products
+// took 0.997 × the multi's time on the bench machine: about 120 thread creations for a second
+// of computing (JOURNAL.md). The goroutines already run on the threads the runtime keeps; Go
+// can only forbid inlining (family 4) and has no aliasing annotation (family 5). The multi's
+// description follows.
+//
+// spectral-norm, multi table (SPEC.md, annex A.13): the single's algorithm (A(i, j) divided for each
+// element, one scalar sum per row in the order j = 0 … n-1), with each of the 40 matrix-vector
+// products split into T = BENCH_CPU blocks of contiguous rows [n*t/T, n*(t+1)/T), one goroutine per
+// block, started then waited (sync.WaitGroup) for every product. The dot products and the output
+// are computed on the main goroutine as in the single, so the result does not depend on T. Every
+// product added to a sum is converted with float64(), which forbids Go to fuse them into a
 // multiply-add (SPEC.md §4.7).
 package main
 
@@ -17,10 +22,7 @@ import (
 	"runtime"
 	"strconv"
 	"sync"
-	"sync/atomic"
 )
-
-const chunk = 4 // rows taken at a time: a few tens of microseconds of work at the bench size
 
 func a(i, j int) float64 {
 	return 1.0 / float64((i+j)*(i+j+1)/2+i+1)
@@ -53,18 +55,9 @@ func rows(v, out []float64, from, to int, transposed bool) {
 
 func product(nt int, v, out []float64, transposed bool) {
 	n := len(v)
-	var next atomic.Int64
 	var wg sync.WaitGroup
-	for range nt {
-		wg.Go(func() {
-			for {
-				from := int(next.Add(chunk) - chunk)
-				if from >= n {
-					return
-				}
-				rows(v, out, from, min(from+chunk, n), transposed)
-			}
-		})
+	for t := range nt {
+		wg.Go(func() { rows(v, out, n*t/nt, n*(t+1)/nt, transposed) })
 	}
 	wg.Wait()
 }

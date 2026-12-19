@@ -1,21 +1,23 @@
-// bignums, opt (SPEC.md, §5.4 and annex A.1): the single program (tenor-single), plus family 1
-// (standard threads, free split). The rounds run one after the other; inside a round, its four
-// independent computations are taken one by one, longest first, from an atomic counter
-// (AtomicInt64) by min(BENCH_CPU, 4) threads (Thread, the calling one included), each with its own
-// integers.
-// The computations, on multiprecision naturals, each converted to decimal text: 6000! (f = f * k
-// for k = 2..6000), fib(100000) (a = a + b, then a and b swapped), sqrt(2) to 1000 decimals
-// (s = 2 * 10^2000, x = 14 * 10^999, twelve Newton steps x = (x + s / x) / 2) and e to 1000
-// decimals (term = 10^1010, e = term, then term = term / k and e = e + term for k = 1..459, and
-// e = e / 10^10). The four run r times; the lines of the last round are printed, then the total
-// length of the 4r decimal texts.
+// bignums, opt (SPEC.md §5.4 and annex A.1): the single's arithmetic and computations, with one
+// feature of §5.4, family 1 (standard threads): the four computations of a round are independent
+// and run on min(T, 4) threads, the calling one included, created for the round: thread t takes
+// computations t, t + T... in the order fibonacci, factorial, sqrt(2), e. The split is fixed:
+// an atomic counter (AtomicInt64) slowed the arithmetic down by 40 % (see JOURNAL.md, opt table).
+// The rounds run one after the other. T = BENCH_CPU, else the number of logical processors. The
+// single's description follows.
+//
+// bignums, single (SPEC.md, annex A.1): four computations on multiprecision naturals, each converted
+// to decimal text: 6000! (f = f * k for k = 2..6000), fib(100000) (a = a + b, then a and b
+// swapped), sqrt(2) to 1000 decimals (s = 2 * 10^2000, x = 14 * 10^999, twelve Newton steps
+// x = (x + s / x) / 2) and e to 1000 decimals (term = 10^1010, e = term, then term = term / k and
+// e = e + term for k = 1..459, and e = e / 10^10). The four run r times; the lines of the last
+// round are printed, then the total length of the 4r decimal texts.
 // The arithmetic is written here: uint32 limbs in base 2^32, least significant first, no leading
 // zero limb, in an array that at least doubles when it runs out of room; uint64 intermediate
 // products and carries; one-pass addition, multiplication and division by a one-limb number;
 // Knuth's algorithm D for the long division; decimal text by repeated division of a copy by 10^9.
 
 import tenor.math.Numbers;
-import tenor.util.concurrent.AtomicInt64;
 
 public class Bignums {
     /** A natural number: limbs d[0..n) least significant first, d[n - 1] != 0, n = 0 for zero. */
@@ -337,7 +339,7 @@ public class Bignums {
         return (int32) Runtime.getRuntime().availableProcessors();
     }
 
-    /** The indices of the four computations of a round (their lines), longest first. */
+    /** The indices of the four computations (their lines), longest first. */
     static final int32[] ORDER = [1, 0, 2, 3];
 
     static Line compute(int32 index) {
@@ -353,39 +355,36 @@ public class Bignums {
         return euler();
     }
 
-    /** Takes the computations of a round one by one until none is left. */
-    static final class Work implements Runnable {
+    /** Computations first, first + step... of ORDER, each line written at its index. */
+    static final class Share implements Runnable {
         final Line[] lines;
-        final AtomicInt64 next;
+        final int32 first;
+        final int32 step;
 
-        Work(Line[] lines, AtomicInt64 next) {
+        Share(Line[] lines, int32 first, int32 step) {
             this.lines = lines;
-            this.next = next;
+            this.first = first;
+            this.step = step;
         }
 
         public void run() {
-            while (true) {
-                int64 i = next.addAndGet(1) - 1;
-                if (i >= 4) {
-                    return;
-                }
-                lines[ORDER[i]] = compute(ORDER[i]);
+            for (int32 k = first; k < 4; k = k + step) {
+                lines[ORDER[k]] = compute(ORDER[k]);
             }
         }
     }
 
-    /** One round: its four computations taken by `threads` threads, the calling one included. */
+    /** One round: its four computations shared by `threads` threads, the calling one included. */
     static Line[] round(int32 threads) throws InterruptedException {
         Line[] lines = new Line[4];
-        Work work = new Work(lines, new AtomicInt64(0));
         Thread[] helpers = new Thread[(uint64) (threads - 1)];
-        for (int32 t = 0; t < threads - 1; t = t + 1) {
-            helpers[t] = new Thread(work);
-            helpers[t].start();
+        for (int32 t = 1; t < threads; t = t + 1) {
+            helpers[t - 1] = new Thread(new Share(lines, t, threads));
+            helpers[t - 1].start();
         }
-        work.run();
-        for (int32 t = 0; t < threads - 1; t = t + 1) {
-            helpers[t].join(); // join: the lines of the helpers are visible here
+        new Share(lines, 0, threads).run();
+        for (int32 t = 1; t < threads; t = t + 1) {
+            helpers[t - 1].join(); // join: the lines of the helper are visible here
         }
         return lines;
     }

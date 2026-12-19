@@ -1,15 +1,15 @@
-// jsonparse, table opt (SPEC.md §5.4 and annex A.5), Tenor, no library. The single's algorithm: the
-// program writes the document of n records itself as compact JSON (members in alphabetical order,
-// every string through an escaping function, numbers in the standard library's shortest form) and
-// encodes it once in UTF-8, then 10 times, one round after the other: parses the bytes with a
-// hand-written recursive-descent parser (one method per kind of value) into a tree of nodes
-// allocated one by one (one object per node, a base class with a kind field; objects: ArrayList of
-// (key, node) pairs in text order, arrays: ArrayList of nodes, strings decoded into their own
-// buffer), walks the tree recursively and leaves it to the garbage collector. Prints the length of
-// the text and the counters summed over the 10 walks.
-// One feature of §5.4, family 1: the walk of an array of at least PAR_MIN elements (the records) is
-// split into BENCH_CPU contiguous blocks, each walked by its own Thread with its own counters, and
-// their counters are added. The parser stays sequential.
+// jsonparse, opt (SPEC.md, §5.4 and annex A.5): a copy of the single program. No family of §5.4
+// wins 3 % on it: the parse, sequential, takes most of the time; a parallel walk and regions were
+// tried and measured slower: see JOURNAL.md, opt table. The single's description follows.
+//
+// jsonparse, table single (SPEC.md, annex A.5), Tenor, no library. The program writes the document
+// of n records itself as compact JSON (members in alphabetical order, every string through an
+// escaping function, numbers in the standard library's shortest form) and encodes it once in
+// UTF-8, then 10 times: parses the bytes with a hand-written recursive-descent parser (one method
+// per kind of value) into a tree of nodes allocated one by one (one object per node, a base class
+// with a kind field; objects: ArrayList of (key, node) pairs in text order, arrays: ArrayList of
+// nodes, strings decoded into their own buffer), walks the tree recursively and leaves it to the
+// garbage collector. Prints the length of the text and the counters summed over the 10 walks.
 
 import tenor.math.Numbers;
 import tenor.util.ArrayList;
@@ -127,6 +127,11 @@ public class JsonParse {
     static final int32 FALSE = 6;
     static final int32 NULL = 7;
 
+    // The literals, as the bytes they are compared to (Rust compares to b"true").
+    static final uint8[] TRUE_BYTES = "true".toUtf8();
+    static final uint8[] FALSE_BYTES = "false".toUtf8();
+    static final uint8[] NULL_BYTES = "null".toUtf8();
+
     /** A node, allocated one by one: its kind, and the fields of its subclass (none for true, false, null). */
     static class Node {
         final int32 kind;
@@ -136,8 +141,11 @@ public class JsonParse {
         }
     }
 
-    /** A member: its key decoded into a buffer of the raw length, of which keyLength bytes are used. */
-    static final class Member {
+    /**
+     * A member: its key decoded into a buffer of the raw length, of which keyLength bytes are used.
+     * A struct, held in the list itself, as Rust's tuple in its Vec (SPEC.md, annex A.5).
+     */
+    static struct Member {
         final uint8[] key;
         final uint64 keyLength;
         final Node value;
@@ -245,13 +253,13 @@ public class JsonParse {
                 return new StringNode(bytes, length);
             }
             if (c == 116) {
-                return literal("true", TRUE);
+                return literal(TRUE_BYTES, TRUE);
             }
             if (c == 102) {
-                return literal("false", FALSE);
+                return literal(FALSE_BYTES, FALSE);
             }
             if (c == 110) {
-                return literal("null", NULL);
+                return literal(NULL_BYTES, NULL);
             }
             if (c == 45 or (c >= 48 and c <= 57)) {
                 return number();
@@ -480,11 +488,13 @@ public class JsonParse {
                 digits();
             }
             if (real) {
-                StringBuilder t = new StringBuilder();
-                for (uint64 k = start; k < i; k = k + 1) {
-                    t.append((char) s[k]);
+                String text;
+                try {
+                    text = String.fromUtf8(s, start, i - start); // as Rust's from_utf8 on the slice
+                } catch (tenor.io.charset.CharacterCodingException e) {
+                    throw error();
                 }
-                return new RealNode(Numbers.parseFp64(t.toString()));
+                return new RealNode(Numbers.parseFp64(text));
             }
             if (overflow or ((not negative) and v == min)) {
                 throw error(); // beyond int64
@@ -504,8 +514,7 @@ public class JsonParse {
             }
         }
 
-        Node literal(String word, int32 kind) {
-            uint8[] w = word.toUtf8();
+        Node literal(uint8[] w, int32 kind) {
             if (i + w.length > s.length) {
                 throw error();
             }
@@ -531,8 +540,6 @@ public class JsonParse {
 
     // ---- The walk ----
 
-    static final uint64 PAR_MIN = 256;
-
     static final class Counters {
         int64 objects;
         int64 arrays;
@@ -542,11 +549,7 @@ public class JsonParse {
         int64 integers;
         int64 quarters;
 
-        /**
-         * The walk of the single; with t > 1, the elements of a large array are split into t
-         * contiguous blocks, each walked by its own thread (sums: the same in any order).
-         */
-        void visit(Node n, int32 t) throws InterruptedException {
+        void visit(Node n) {
             int32 kind = n.kind;
             if (kind == OBJECT) {
                 objects = objects + 1;
@@ -554,28 +557,13 @@ public class JsonParse {
                 for (uint64 k = 0; k < members.size(); k = k + 1) {
                     Member m = members.get(k);
                     stringBytes = stringBytes + (int64) m.keyLength;
-                    visit(m.value, t);
+                    visit(m.value);
                 }
             } else if (kind == ARRAY) {
                 arrays = arrays + 1;
                 ArrayList<Node> items = ((ArrayNode) n).items;
-                uint64 size = items.size();
-                if (t > 1 and size >= PAR_MIN) {
-                    Block[] blocks = new Block[(uint64) t];
-                    Thread[] running = new Thread[(uint64) t];
-                    for (int32 b = 0; b < t; b = b + 1) {
-                        blocks[b] = new Block(items, size * (uint64) b / (uint64) t, size * (uint64) (b + 1) / (uint64) t);
-                        running[b] = new Thread(blocks[b]);
-                        running[b].start();
-                    }
-                    for (int32 b = 0; b < t; b = b + 1) {
-                        running[b].join(); // join: the counters of the block are visible here
-                        add(blocks[b].counters);
-                    }
-                } else {
-                    for (uint64 k = 0; k < size; k = k + 1) {
-                        visit(items.get(k), t);
-                    }
+                for (uint64 k = 0; k < items.size(); k = k + 1) {
+                    visit(items.get(k));
                 }
             } else if (kind == STRING) {
                 strings = strings + 1;
@@ -589,70 +577,19 @@ public class JsonParse {
             }
         }
 
-        void add(Counters c) {
-            objects = objects + c.objects;
-            arrays = arrays + c.arrays;
-            strings = strings + c.strings;
-            stringBytes = stringBytes + c.stringBytes;
-            trues = trues + c.trues;
-            integers = integers + c.integers;
-            quarters = quarters + c.quarters;
-        }
-
         String line(uint64 bytes) {
             return "bytes=" + bytes + " objects=" + objects + " arrays=" + arrays + " strings=" + strings
                 + " stringBytes=" + stringBytes + " trues=" + trues + " integers=" + integers + " quarters=" + quarters;
         }
     }
 
-    /** Elements first..last-1 of an array, walked sequentially into counters of their own. */
-    static final class Block implements Runnable {
-        final ArrayList<Node> items;
-        final uint64 first;
-        final uint64 last;
-        Counters counters;
-
-        Block(ArrayList<Node> items, uint64 first, uint64 last) {
-            this.items = items;
-            this.first = first;
-            this.last = last;
-        }
-
-        public void run() {
-            counters = new Counters(); // allocated by its thread
-            try {
-                for (uint64 k = first; k < last; k = k + 1) {
-                    counters.visit(items.get(k), 1);
-                }
-            } catch (InterruptedException e) {
-                throw new IllegalStateException("interrupted");
-            }
-        }
-    }
-
-    /** BENCH_CPU when it holds a positive number, else the logical processors available. */
-    static int32 threads() {
-        String value = System.getenv("BENCH_CPU");
-        if (value != None and (not value.isEmpty())) {
-            try {
-                int64 t = Numbers.parseInt64(value);
-                if (t > 0) {
-                    return (int32) t;
-                }
-            } catch (NumberFormatException e) {
-            }
-        }
-        return (int32) Runtime.getRuntime().availableProcessors();
-    }
-
-    public static void main(String[] args) throws InterruptedException {
+    public static void main(String[] args) {
         uint64 n = args.length > 0 ? (uint64) Numbers.parseInt64(args[0]) : 1000;
-        int32 t = threads();
         uint8[] text = document(n);
         Counters c = new Counters();
         for (int32 round = 0; round < 10; round = round + 1) {
             Node tree = parse(text);
-            c.visit(tree, t);
+            c.visit(tree);
         }
         System.out.println(c.line(10 * text.length)); // the bytes of the 10 analyses
     }

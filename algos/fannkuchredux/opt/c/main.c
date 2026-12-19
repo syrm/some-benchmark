@@ -1,21 +1,27 @@
-/* fannkuch-redux, opt table (SPEC.md §5.4, annex A.3): the single's algorithm and arrays (each
- * permutation copied into perm and flipped element by element), with family 1 only, a dynamic split:
- * the n! permutations, numbered in the single's counting order, are cut into 256 blocks of
- * contiguous indices per thread, which T = BENCH_CPU POSIX threads take one after the other from a
- * C11 atomic counter, so that a thread done early takes the blocks left. Each block rebuilds the
- * generator state at its first index (factorial number system), as the multi does; the sign of a
- * permutation's flips in the checksum follows its global index, and the integer sums make the
- * output independent of the split. */
+/* fannkuch-redux, opt table (SPEC.md §5.4, annex A.3): a copy of the multi program, as §5.4
+ * allows when no family gains 3 %; the trials and their measurements are in JOURNAL.md. Blocks
+ * of permutations taken one by one from an atomic counter (family 1) took 1.015 × the multi's
+ * time on the bench machine: every permutation costs about the same, so the multi's static
+ * split is already balanced. n is read at run time (family 2), the arrays are already local
+ * values of a primitive type (families 3, 5 and 6), and nothing is allocated per permutation
+ * (family 7). The multi's description follows.
+ */
+/* fannkuch-redux, multi table (SPEC.md, annex A.3): the single's algorithm, with the n! permutations
+ * numbered in its counting order and split into T = BENCH_CPU contiguous blocks of indices
+ * [n!*t/T, n!*(t+1)/T) (64-bit bounds), one POSIX thread per block (pthread_create), created once
+ * and joined. Each thread rebuilds the generator state at the first index of its block (factorial
+ * number system), then flips each permutation element by element as the single does; the sign of a
+ * permutation's flips in the checksum follows its global index. The checksums are added and the
+ * maximums combined on the main thread. */
 #include <inttypes.h>
 #include <pthread.h>
-#include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <unistd.h>
 
 typedef struct { int64_t checksum; int maxFlips; } Result;
 
-/* bloc(first, last) of the annex (multi table): the permutations of indices first .. last-1. */
+/* bloc(first, last) of the annex: the permutations of indices first .. last-1. */
 static Result block(int n, int64_t first, int64_t last) {
     Result res = {0, 0};
     if (first >= last) return res;
@@ -56,22 +62,12 @@ static Result block(int n, int64_t first, int64_t last) {
     }
 }
 
-/* Set before the threads start: n, n!, the number of blocks, and the next block to take. */
-static int n;
-static int64_t total, blocks;
-static _Atomic int64_t next;
+typedef struct { pthread_t thread; int n; int64_t first, last; Result res; } Job;
 
-typedef struct { pthread_t thread; Result res; } Worker;
-
-static void *work(void *arg) {
-    Worker *w = arg;
-    for (;;) {
-        int64_t b = atomic_fetch_add_explicit(&next, 1, memory_order_relaxed);
-        if (b >= blocks) return NULL;
-        Result r = block(n, total * b / blocks, total * (b + 1) / blocks);
-        w->res.checksum += r.checksum;
-        if (r.maxFlips > w->res.maxFlips) w->res.maxFlips = r.maxFlips;
-    }
+static void *run(void *arg) {
+    Job *job = arg;
+    job->res = block(job->n, job->first, job->last);
+    return NULL;
 }
 
 /* T of the annex: BENCH_CPU when it holds a positive integer, else the logical processors. */
@@ -83,25 +79,23 @@ static int threads(void) {
 }
 
 int main(int argc, char **argv) {
-    n = argc > 1 ? atoi(argv[1]) : 11;
-    int nt = threads(), maxFlips = 0;
-    int64_t checksum = 0;
-    total = 1;
+    int n = argc > 1 ? atoi(argv[1]) : 11, nt = threads(), maxFlips = 0;
+    int64_t total = 1, checksum = 0;
     for (int i = 2; i <= n; i++) total *= i;
-    /* 256 blocks per thread: the threads end within one block (1/256 of a share) of each other,
-     * and rebuilding the state at a block start costs only a few hundred moves. */
-    blocks = 256 * (int64_t)nt;
-    Worker *workers = calloc(nt, sizeof *workers);
+    Job *jobs = calloc(nt, sizeof *jobs);
     for (int t = 0; t < nt; t++) {
-        if (pthread_create(&workers[t].thread, NULL, work, &workers[t]) != 0) {
+        jobs[t].n = n;
+        jobs[t].first = total * t / nt;
+        jobs[t].last = total * (t + 1) / nt;
+        if (pthread_create(&jobs[t].thread, NULL, run, &jobs[t]) != 0) {
             fprintf(stderr, "pthread_create failed\n");
             return 1;
         }
     }
     for (int t = 0; t < nt; t++) {
-        pthread_join(workers[t].thread, NULL);
-        checksum += workers[t].res.checksum;
-        if (workers[t].res.maxFlips > maxFlips) maxFlips = workers[t].res.maxFlips;
+        pthread_join(jobs[t].thread, NULL);
+        checksum += jobs[t].res.checksum;
+        if (jobs[t].res.maxFlips > maxFlips) maxFlips = jobs[t].res.maxFlips;
     }
     printf("%" PRId64 "\nPfannkuchen(%d) = %d\n", checksum, n, maxFlips);
     return 0;

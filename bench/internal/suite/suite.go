@@ -60,9 +60,10 @@ func Algorithms(root string) []string {
 	return out
 }
 
-// Algo is one algorithm: its directory and the directory of its builds and results.
+// Algo is one algorithm: its directory, the directory of its builds (ALGO/bin, not committed) and
+// the directory of its last results (results/ALGO at the root, committed).
 type Algo struct {
-	Name, Dir, Bin string
+	Name, Dir, Bin, Results string
 }
 
 // Open returns the algorithm name of root/algos.
@@ -71,7 +72,7 @@ func Open(root, name string) (*Algo, error) {
 	if fi, err := os.Stat(dir); name == "" || err != nil || !fi.IsDir() {
 		return nil, fmt.Errorf("unknown algorithm: %s", name)
 	}
-	return &Algo{Name: name, Dir: dir, Bin: filepath.Join(dir, "bin")}, nil
+	return &Algo{Name: name, Dir: dir, Bin: filepath.Join(dir, "bin"), Results: filepath.Join(root, "results", name)}, nil
 }
 
 // Selection keeps some programs: FILTER (a regular expression on labels) and LANGS (languages).

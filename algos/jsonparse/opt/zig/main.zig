@@ -2,17 +2,24 @@
 // program writes the document of n records itself as compact JSON (members in alphabetical order,
 // every string through an escaping function, numbers in the standard library's shortest form),
 // then 10 times, one round after the other: parses the text with a hand-written recursive-descent
-// parser (one function per kind of value) into a tree of nodes allocated one by one with
-// std.heap.c_allocator (objects: std.ArrayList of (key, node) pairs in text order, arrays:
-// std.ArrayList of nodes, strings decoded into their own buffer), walks the tree recursively and
-// frees it node by node. Prints the length of the text and the counters summed over the 10 walks.
-// One feature of §5.4, family 1: the walk of an array of at least par_min elements (the records)
+// parser (one function per kind of value) into a tree of nodes allocated one by one (objects:
+// std.ArrayList of (key, node) pairs in text order, arrays: std.ArrayList of nodes, strings
+// decoded into their own buffer), walks the tree recursively and frees it. Prints the length of
+// the text and the counters summed over the 10 walks.
+// Two features of §5.4. Family 1: the walk of an array of at least par_min elements (the records)
 // is split into BENCH_CPU contiguous blocks, each walked by its own std.Thread, and their counters
-// are added. The parser stays sequential, and the tree is freed by the thread that allocated it,
-// as in the single: freeing it from other threads would contend on its allocator.
+// are added; the parser stays sequential. Family 7: the nodes, lists and strings of a tree are
+// allocated one by one from a std.heap.FixedBufferAllocator, emptied at once after the walk
+// instead of freed node by node; its buffer is reserved once and reused by every round (with
+// family 1 alone, the opt took 0.97 × the single's time on the bench machine, JOURNAL.md). The
+// document's text keeps std.heap.c_allocator.
 const std = @import("std");
 
 const a = std.heap.c_allocator;
+/// The allocator of the tree being parsed: the FixedBufferAllocator of main (family 7).
+var ta: std.mem.Allocator = undefined;
+/// The bytes of the tree's buffer per byte of text; a tree that outgrows it stops the program.
+const tree_factor = 16;
 const Error = std.mem.Allocator.Error;
 
 // ---- Writing the document ----
@@ -110,7 +117,7 @@ fn document(n: u64) Error!Text {
 
 const Member = struct { key: std.ArrayList(u8), value: *Node };
 
-/// A node, allocated one by one with std.heap.c_allocator: a tagged union.
+/// A node, allocated one by one from the tree's FixedBufferAllocator: a tagged union.
 const Node = union(enum) {
     object: std.ArrayList(Member), // members in text order, no hash table
     array: std.ArrayList(*Node),
@@ -123,7 +130,7 @@ const Node = union(enum) {
 };
 
 fn node(v: Node) Error!*Node {
-    const n = try a.create(Node);
+    const n = try ta.create(Node);
     n.* = v;
     return n;
 }
@@ -180,7 +187,7 @@ const Parser = struct {
             const k = try p.string();
             p.ws();
             p.expect(':');
-            try members.append(a, .{ .key = k, .value = try p.value() });
+            try members.append(ta, .{ .key = k, .value = try p.value() });
             p.ws();
             switch (p.peek()) {
                 ',' => p.i += 1,
@@ -202,7 +209,7 @@ const Parser = struct {
             return node(.{ .array = items });
         }
         while (true) {
-            try items.append(a, try p.value());
+            try items.append(ta, try p.value());
             p.ws();
             switch (p.peek()) {
                 ',' => p.i += 1,
@@ -235,7 +242,7 @@ const Parser = struct {
                 else => end += 1,
             }
         }
-        var out = try std.ArrayList(u8).initCapacity(a, end - p.i);
+        var out = try std.ArrayList(u8).initCapacity(ta, end - p.i);
         while (p.i < end) {
             const c = p.s[p.i];
             p.i += 1;
@@ -342,25 +349,6 @@ fn parse(text: []const u8) Error!*Node {
     return root;
 }
 
-fn release(n: *Node) void {
-    switch (n.*) {
-        .object => |*o| {
-            for (o.items) |*m| {
-                m.key.deinit(a);
-                release(m.value);
-            }
-            o.deinit(a);
-        },
-        .array => |*l| {
-            for (l.items) |e| release(e);
-            l.deinit(a);
-        },
-        .string => |*s| s.deinit(a),
-        else => {},
-    }
-    a.destroy(n);
-}
-
 // ---- The walk ----
 
 /// The smallest array whose elements are walked by several threads.
@@ -454,11 +442,17 @@ pub fn main(init: std.process.Init) !void {
     const t = threads();
     var text = try document(n);
     defer text.deinit(a);
+    // The trees live one after the other in a buffer reserved once: the page allocator maps it
+    // without touching it, so only the pages a tree uses become resident.
+    const buffer = try std.heap.page_allocator.alloc(u8, tree_factor * @max(text.items.len, 4096));
+    defer std.heap.page_allocator.free(buffer);
+    var fba = std.heap.FixedBufferAllocator.init(buffer);
+    ta = fba.allocator();
     var c: Counters = .{};
     for (0..10) |_| {
-        const tree = try parse(text.items);
+        const tree = parse(text.items) catch std.process.fatal("the tree outgrows its buffer of {d} bytes", .{buffer.len});
         c.visit(tree, t);
-        release(tree);
+        fba.reset(); // the whole tree freed at once
     }
     var buf: [256]u8 = undefined;
     const out = try std.fmt.bufPrint(&buf, "bytes={d} objects={d} arrays={d} strings={d} stringBytes={d} trues={d} integers={d} quarters={d}\n", .{

@@ -26,8 +26,8 @@ static Body planet(double x, double y, double z, double vx, double vy, double vz
 }
 
 static void advance(Body *bodies, double dt) {
-    for (int i = 0; i < 5; i++) {
-        for (int j = i + 1; j < 5; j++) {
+    for (size_t i = 0; i < 5; i++) {
+        for (size_t j = i + 1; j < 5; j++) {
             double dx = bodies[i].x - bodies[j].x;
             double dy = bodies[i].y - bodies[j].y;
             double dz = bodies[i].z - bodies[j].z;
@@ -42,7 +42,7 @@ static void advance(Body *bodies, double dt) {
             bodies[j].vz += (dz * mi) * mag;
         }
     }
-    for (int i = 0; i < 5; i++) {
+    for (size_t i = 0; i < 5; i++) {
         bodies[i].x += dt * bodies[i].vx;
         bodies[i].y += dt * bodies[i].vy;
         bodies[i].z += dt * bodies[i].vz;
@@ -51,10 +51,10 @@ static void advance(Body *bodies, double dt) {
 
 static double energy(const Body *bodies) {
     double e = 0;
-    for (int i = 0; i < 5; i++) {
+    for (size_t i = 0; i < 5; i++) {
         const Body *b = &bodies[i];
         e += (0.5 * b->mass) * ((b->vx * b->vx + b->vy * b->vy) + b->vz * b->vz);
-        for (int j = i + 1; j < 5; j++) {
+        for (size_t j = i + 1; j < 5; j++) {
             double dx = b->x - bodies[j].x;
             double dy = b->y - bodies[j].y;
             double dz = b->z - bodies[j].z;
@@ -74,7 +74,7 @@ int main(int argc, char **argv) {
         planet(1.53796971148509165e+01, -2.59193146099879641e+01, 1.79258772950371181e-01, 2.68067772490389322e-03, 1.62824170038242295e-03, -9.51592254519715870e-05, 5.15138902046611451e-05),
     };
     double px = 0, py = 0, pz = 0;
-    for (int i = 0; i < 5; i++) {
+    for (size_t i = 0; i < 5; i++) {
         px += bodies[i].vx * bodies[i].mass;
         py += bodies[i].vy * bodies[i].mass;
         pz += bodies[i].vz * bodies[i].mass;

@@ -26,10 +26,6 @@ import (
 	"strings"
 )
 
-// LangNames are the names of the languages shown in the notes.
-var LangNames = map[string]string{"c": "C", "zig": "Zig", "rust": "Rust", "go": "Go", "java": "Java",
-	"csharp": "C#", "nim": "Nim", "tenor": "Tenor"}
-
 // Lib describes a library: what the standard library lacks, the text of the note, and whether it
 // is written in C (other languages then say how they call it).
 type Lib struct {
@@ -63,17 +59,11 @@ var Libs = map[string]*Lib{
 	"zstd-jni":                           {"de zstd", "libzstd (bibliothèque C de référence), appelée par zstd-jni (JNI)", false},
 	"github.com/klauspost/compress/zstd": {"de zstd", "klauspost/compress/zstd (bibliothèque tierce, en Go)", false},
 	"tokio":                              {"de tâches légères", "runtime tokio (bibliothèque tierce)", false},
-	"event":                              {"de tâches légères", "libevent (bibliothèque C tierce)", true},
-	"ev":                                 {"de tâches légères", "libev (bibliothèque C tierce)", true},
-	"uv":                                 {"de tâches légères", "libuv (bibliothèque C tierce)", true},
 }
 
 // cCall says how each language calls a library written in C (added to the note).
 var cCall = map[string]string{"zig": "lien direct", "go": "cgo", "java": "java.lang.foreign",
 	"csharp": "P/Invoke", "nim": "un paquet Nimble"}
-
-// gaps replace "pas <gap> dans la bibliothèque standard" when the standard library says more.
-var gaps = map[[2]string]string{}
 
 // system lists the libraries every program may link (the C library and the system's) and the
 // headers of the C library.
@@ -227,20 +217,13 @@ func Note(d, lang string) (string, error) {
 		if call, ok := cCall[lang]; ok && lib.InC {
 			text += ", appelée par " + call
 		}
-		gap, ok := gaps[[2]string{lang, lib.Gap}]
-		if !ok {
-			gap = "pas " + lib.Gap + " dans la bibliothèque standard"
-		}
-		parts = append(parts, gap+" : "+text)
+		parts = append(parts, text)
 	}
 	if len(parts) == 0 {
 		return "", nil
 	}
-	name := LangNames[lang]
-	if name == "" {
-		name = lang
-	}
-	return name + " : " + strings.Join(parts, " ; "), nil
+	// The library alone: that it is not the standard library goes without saying.
+	return strings.Join(parts, " ; "), nil
 }
 
 // ProgramDir returns the directory of a program: ALGO/single/LANG, ALGO/opt/LANG,

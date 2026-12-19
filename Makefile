@@ -11,20 +11,22 @@
 #                                   and build the nix-shell environment (ALL=1: every toolchain)
 #   make verify [ALGO=fasta]        run each program once on every benchmark size and compare its
 #                                   output with ALGO/expected-sha256.txt (bench does it too)
-#   make bench ALGO=fasta           hyperfine over all implementations, in up to five tables: the
+#   make bench ALGO=fasta           measure all implementations (SPEC §9.1: 5 rounds in random order), in up to five tables: the
 #                                   programs of ALGO/multi/, those of ALGO/single/ on a smaller
 #                                   size, those of ALGO/opt/, then ALGO/eco-multi/ on the multi
 #                                   size and ALGO/eco-single/ on the single one (sizes in
 #                                   bench-sizes.txt); implementations slower than MAX_TIME (30 x the reference)
-#                                   are left out
+#                                   are left out; the previous results of ALGO (of TABLE only, if
+#                                   given) are erased first, results go to results/ALGO/ (committed)
 #   make bench-all ALGO=fasta       make bench, then make foreign (share of libraries of other
 #                                   languages, perf) on the same algorithm and tables (TABLE)
 #   make bench-all                  the whole run: build in parallel (JOBS, default: all
 #                                   processors), quick check of every algorithm (args.txt), bench-all
 #                                   of every algorithm one after the other (progress [i/N]), then
-#                                   report; only what changed is built, measured and profiled again
-#   make bench-all FORCE=1          same, everything built, measured and profiled again
-#   make bench-all SMOKE=1          the fastest bench: hyperfine runs each program once, without
+#                                   report; results/ is erased before the measurements, only what
+#                                   changed is built and profiled again
+#   make bench-all FORCE=1          same, everything built and profiled again
+#   make bench-all SMOKE=1          the fastest bench: one round, each program run once, without
 #                                   warmup; same results and report.html, a trend of the
 #                                   speeds and a check of the report, not a precise measurement
 #   make bench-native ALGO=fasta    same, compiled languages only: $(NATIVE_LANGS)
@@ -33,17 +35,20 @@
 #                                   regexredux/revcomp: size of the fasta input), ARGS_SINGLE: of the
 #                                   single and eco-single ones
 #   make bench ALGO=fasta BENCH_CPU=4   multi, opt and eco-multi programs on 4 threads, pinned to 4 physical cores
-#                                   (default 8; single, eco-single and threadring: 1, SPEC §7; BENCH_CPU= for no limit)
-#                                   (BENCH_PIN=0: no pinning); results in bin/results-multi-cpu4.md
+#                                   (default 3; single, eco-single and threadring: 1, SPEC §7; BENCH_CPU= for no limit)
+#                                   (BENCH_PIN=0: no pinning); results in results/ALGO/results-multi-cpu4.md
+#   make duel ALGO=fasta HELD=rust CANDIDATE=rust-2
+#                                   decide whether a candidate replaces the program in place (SPEC §10,
+#                                   point 2): both alone, on rounds of their own; faster by 3 % with a
+#                                   95 % interval under 1 to win; then make bench measures the table again
 #   make calibrate [ALGO=fasta]     recompute the sizes of bench-sizes.txt on this machine (the optimized table takes the size of the multi-thread one, or of the single-thread one without a multi table; the eco tables reuse the multi and single sizes)
 #   make check-size ALGO=fasta SIZE=25000000 EXPECTED=out.txt
 #                                   compare each output on SIZE with the file EXPECTED
-#   make clean                      remove the algos/*/bin/ directories and bench/bin/
+#   make clean                      remove the algos/*/bin/ directories and bench/bin/ (not results/)
 #
 # Options: LANGS (languages: tenor c rust zig nim go java csharp), FILTER (regex on
-# labels, e.g. '^(tenor|rust-7)$'), HYPERFINE_OPTS (e.g. '--runs 20'), JAVA_OPTS, TABLE
+# labels, e.g. '^(tenor|rust-7)$'), BENCH_RUNS (rounds, at least 5), BENCH_SEED (seed of the random order), JAVA_OPTS, TABLE
 # (multi, single, opt, eco-multi or eco-single), ARGS_SINGLE, ARGS_OPT (size of the optimized table), MAX_TIME (seconds), CALIBRATE_MS (calibrate target, default 1000),
-# HYPERFINE_OPTS default '--runs 5'.
 
 SHELL := $(shell command -v bash)
 # The algorithms: the directories of algos/ with a single/, multi/, opt/, eco-single/ or eco-multi/ table.
@@ -53,13 +58,13 @@ BENCH := bench/bin/bench
 ALGO  ?=
 ARGS  ?=
 # Threads of every program, pinned to as many physical cores; BENCH_CPU= on the command line: no limit.
-BENCH_CPU ?= 8
+BENCH_CPU ?= 3
 NATIVE_LANGS := tenor c rust zig nim
 # Parallel compilations of `make bench-all` without ALGO (compiling measures nothing).
 JOBS ?= $(shell nproc)
-export SMOKE FORCE LANGS FILTER HYPERFINE_OPTS JAVA_OPTS BENCH_CPU BENCH_PIN TABLE ARGS_SINGLE ARGS_OPT MAX_TIME CALIBRATE_MS TENOR_VT_STACK_RESERVE
+export SMOKE FORCE LANGS FILTER BENCH_RUNS BENCH_SEED JAVA_OPTS BENCH_CPU BENCH_PIN TABLE ARGS_SINGLE ARGS_OPT MAX_TIME CALIBRATE_MS TENOR_VT_STACK_RESERVE
 
-.PHONY: build check check-size verify versions toolchains toolchains-update bench bench-all bench-native calibrate foreign report libs test test-bench test-report test-toolchains clean list $(addprefix build-,$(ALGOS))
+.PHONY: build check check-size verify versions toolchains toolchains-update bench bench-all bench-native calibrate foreign duel report libs test test-bench test-report test-toolchains clean list $(addprefix build-,$(ALGOS))
 
 ifeq ($(ALGO),)
 build: $(addprefix build-,$(ALGOS))
@@ -99,6 +104,7 @@ bench-all: $(BENCH)
 	@n=$(words $(ALGOS)); i=0; failed=; for a in $(ALGOS); do i=$$((i+1)); \
 		echo "== [$$i/$$n] check $$a $$(date +%T)"; $(BENCH) check-quick $$a || failed="$$failed $$a"; done; \
 		if [ -n "$$failed" ]; then echo "check failed:$$failed (their programs are left out of the bench)"; fi
+	@echo "== results/ erased: the run measures every table again"; rm -rf results
 	@n=$(words $(ALGOS)); i=0; for a in $(ALGOS); do i=$$((i+1)); \
 		echo "== [$$i/$$n] bench-all $$a $$(date +%T)"; \
 		$(MAKE) --no-print-directory bench-all ALGO=$$a || echo "bench-all $$a failed"; done
@@ -120,6 +126,12 @@ calibrate: $(BENCH)
 foreign: $(BENCH)
 	@$(BENCH) foreign $(ALGO)
 
+# Decide whether a candidate program replaces the one in place (SPEC §10, point 2): make duel
+# ALGO=fasta HELD=rust CANDIDATE=rust-2.
+duel: $(BENCH)
+	@test -n "$(ALGO)" -a -n "$(HELD)" -a -n "$(CANDIDATE)" || { echo "usage: make duel ALGO=<algo> HELD=<label> CANDIDATE=<label>" >&2; exit 2; }
+	@$(BENCH) duel $(ALGO) $(HELD) $(CANDIDATE)
+
 # One HTML page of the last bench results of every algorithm (those of the current BENCH_CPU).
 report:
 	go -C report run . "$(BENCH_CPU)"
@@ -134,7 +146,7 @@ test-report:
 	go -C report vet ./...
 	go -C report test ./...
 
-# Tests of bench/: checks, measurements (a fake hyperfine), calibration and builds on a temporary repository.
+# Tests of bench/: checks, measurements (rounds, order, padding, checks), calibration and builds on a temporary repository.
 test-bench:
 	go -C bench vet ./...
 	go -C bench test ./...

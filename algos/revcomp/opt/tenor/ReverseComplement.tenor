@@ -1,14 +1,15 @@
-// revcomp, opt table (SPEC.md §5.4, annex A.12): the single program's algorithm and structure (the
-// whole input read into one array by System.in.readAllBytes, each sequence compacted in place after
-// its header line, one COMP lookup per nucleotide read from the end, each sequence written in one
-// write through System.out), with standard threads in a free split (family 1) and processing
-// overlapped with the splitting into lines, which opt allows: once a sequence is complete, a
-// thread fills and writes it, with its header, while the main thread compacts the next one; that
-// thread is joined before the next one starts, so the output keeps the input's order. The output
-// lines of a sequence are split into contiguous runs, one per thread, the calling one taking the
-// last. At most T = BENCH_CPU (else the number of logical processors) threads compute: T-1 fill a
-// sequence while the main thread compacts the next, T fill the last one; with one, everything runs
-// in turn on the main thread.
+// revcomp, opt (SPEC.md, §5.4 and annex A.12): a copy of the multi program, as §5.4 allows when no
+// family gains 3 %; the trials and their measurements are in JOURNAL.md. Three sequences and a time
+// spent mostly reading and writing: overlapping the fill and write of a sequence with the
+// compaction of the next (family 1) took 1.03 × the multi's time on the bench machine, the last
+// sequence, half of the work, having nothing to overlap with. The multi's description follows.
+//
+// revcomp, multi table (SPEC.md, annex A.12): the single's reading, compaction and output (the whole
+// input read by System.in.readAllBytes, each sequence compacted in place after its header line, one
+// COMP lookup per nucleotide read from the end, each sequence written in one write through
+// System.out), with the output lines of each sequence split into T = BENCH_CPU contiguous runs
+// [L*t/T, L*(t+1)/T), one Thread per run, created then joined for each sequence. Reading, the
+// splitting into lines and writing stay on the main thread.
 
 import tenor.io.IOException;
 import tenor.math.Numbers;
@@ -77,57 +78,29 @@ public class ReverseComplement {
         }
     }
 
-    /** A complete sequence: its header line, then the sequence, filled by nt threads, then written. */
-    static final class Flush implements Runnable {
-        final uint8[] input;
-        final uint64 header;
-        final uint64 start;
-        final uint64 end;
-        final uint64 nt;
-
-        Flush(uint8[] input, uint64 header, uint64 start, uint64 end, uint64 nt) {
-            this.input = input;
-            this.header = header;
-            this.start = start;
-            this.end = end;
-            this.nt = nt;
+    static void flush(uint8[] seq, uint64 off, uint64 len) throws InterruptedException {
+        uint64 lines = (len + LINE - 1) / LINE;
+        uint8[] out = new uint8[len + lines];
+        uint64 nt = (uint64) threads();
+        Thread[] running = new Thread[nt];
+        for (uint64 t = 0; t < nt; t = t + 1) {
+            running[t] = new Thread(new Run(seq, off, len, out, lines * t / nt, lines * (t + 1) / nt));
+            running[t].start();
         }
-
-        public void run() {
-            uint64 len = end - start;
-            uint64 lines = (len + LINE - 1) / LINE;
-            uint8[] out = new uint8[len + lines];
-            Thread[] running = new Thread[nt];
-            for (uint64 t = 0; t + 1 < nt; t = t + 1) {
-                running[t] = new Thread(new Run(input, start, len, out, lines * t / nt, lines * (t + 1) / nt));
-                running[t].start();
-            }
-            fill(input, start, len, out, lines * (nt - 1) / nt, lines);
-            for (uint64 t = 0; t + 1 < nt; t = t + 1) {
-                try {
-                    running[t].join();
-                } catch (InterruptedException e) {
-                    throw new IllegalStateException("interrupted");
-                }
-            }
-            System.out.write(input, header, start - header);
-            System.out.write(out, 0, len + lines);
+        for (uint64 t = 0; t < nt; t = t + 1) {
+            running[t].join();
         }
+        System.out.write(out, 0, len + lines);
     }
 
     public static void main(String[] args) throws IOException, InterruptedException {
         initComp();
-        uint64 nt = (uint64) threads();
         uint8[] input = System.in.readAllBytes();
         uint64 size = input.length;
-        // The current sequence: its header line input[header..start), compacted in input[start..end);
-        // started once a header line is seen. The writer thread, when there is one, works on the
-        // sequence before it.
-        uint64 header = 0;
+        // The sequence being read, compacted in input[start..end); started once a header is seen.
         uint64 start = 0;
         uint64 end = 0;
         boolean started = false;
-        Thread writer = None;
         uint64 pos = 0;
         while (pos < size) {
             uint64 eol = pos;
@@ -137,19 +110,10 @@ public class ReverseComplement {
             uint64 next = eol + 1 < size ? eol + 1 : size;
             if (input[pos] == 62) {
                 if (started) {
-                    if (writer != None) {
-                        writer.join();
-                    }
-                    Flush task = new Flush(input, header, start, end, nt > 1 ? nt - 1 : 1);
-                    if (nt > 1) {
-                        writer = new Thread(task);
-                        writer.start();
-                    } else {
-                        task.run();
-                    }
+                    flush(input, start, end - start);
                 }
+                System.out.write(input, pos, next - pos);
                 started = true;
-                header = pos;
                 start = next;
                 end = next;
             } else if (started) {
@@ -158,11 +122,8 @@ public class ReverseComplement {
             }
             pos = next;
         }
-        if (writer != None) {
-            writer.join();
-        }
         if (started) {
-            new Flush(input, header, start, end, nt).run();
+            flush(input, start, end - start);
         }
         System.out.flush();
     }

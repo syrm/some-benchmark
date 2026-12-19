@@ -1,15 +1,17 @@
-// revcomp, opt table (SPEC.md §5.4, annex A.12): the single program's algorithm and structure (the
-// whole input read into one buffer by io.ReadAll, each sequence compacted in place after its header
-// line, one COMP lookup per nucleotide read from the end, each sequence written in one write), with
-// goroutines in a free split (family 1) and processing overlapped with the splitting into lines,
-// which opt allows: once a sequence is complete, a goroutine fills and writes it, with its header,
-// while the main goroutine compacts the next one; that goroutine is awaited before the next one
-// starts, so the output keeps the input's order. The output lines of a sequence are split into
-// contiguous runs, one per goroutine, the calling one taking the last. At most T = BENCH_CPU (else
-// the number of logical processors) goroutines compute: T-1 fill a sequence while the main one
-// compacts the next, T fill the last one; with one, everything runs in turn on the main goroutine.
-// No other family applies: no structure to lay out, no call to keep from inlining, and nothing for
-// sync.Pool to recycle (each sequence's output buffer is larger than the one before).
+// revcomp, opt table (SPEC.md §5.4, annex A.12): a copy of the multi program, as §5.4 allows
+// when no family gains 3 %; the trials and their measurements are in JOURNAL.md. Filling and
+// writing a sequence while the main thread compacts the next (family 1) took 0.989 × the
+// multi's time on the bench machine: the time goes to reading and writing, and three sequences
+// leave little to overlap (the same in C# and Tenor, JOURNAL.md). There is no structure to
+// lay out, no call to inline and nothing allocated per item. The multi's description follows.
+//
+// revcomp, multi table (SPEC.md, annex A.12): the single program's algorithm (the whole input read
+// into one buffer by io.ReadAll, each sequence compacted in place after its header line, one COMP
+// lookup per nucleotide read from the end, each sequence written in one write), with the output of
+// each sequence filled by T goroutines (started then awaited with a sync.WaitGroup for each
+// sequence), goroutine t taking the contiguous output lines L*t/T to L*(t+1)/T. Reading, splitting
+// into lines and writing stay on the main goroutine. T = BENCH_CPU, else the number of logical
+// processors.
 package main
 
 import (
@@ -51,19 +53,15 @@ func write(b []byte) {
 	}
 }
 
-// flush writes header, then the reverse complement of seq filled by nt goroutines, the calling one
-// included.
-func flush(header, seq []byte, nt int) {
+func flush(seq []byte, nt int) {
 	lines := (len(seq) + LINE - 1) / LINE
 	out := make([]byte, len(seq)+lines)
 	var wg sync.WaitGroup
-	for t := range nt - 1 {
+	for t := range nt {
 		first, last := lines*t/nt, lines*(t+1)/nt
 		wg.Go(func() { fill(seq, out, first, last) })
 	}
-	fill(seq, out, lines*(nt-1)/nt, lines)
 	wg.Wait()
-	write(header)
 	write(out)
 }
 
@@ -80,11 +78,8 @@ func main() {
 	if err != nil {
 		panic(err)
 	}
-	// The current header line is input[header:start], its sequence compacted in input[start:end];
-	// header < 0 before the first one. writer: the goroutine filling and writing the sequence before,
-	// which only reads below the current header line.
-	header, start, end := -1, -1, -1
-	var writer sync.WaitGroup
+	// The sequence being read, compacted in input[start:end]; start < 0 before the first header.
+	start, end := -1, -1
 	for pos := 0; pos < len(input); {
 		eol := len(input)
 		if i := bytes.IndexByte(input[pos:], '\n'); i >= 0 {
@@ -92,23 +87,17 @@ func main() {
 		}
 		next := min(eol+1, len(input))
 		if input[pos] == '>' {
-			if header >= 0 {
-				h, s := input[header:start], input[start:end]
-				writer.Wait()
-				if nt > 1 {
-					writer.Go(func() { flush(h, s, nt-1) })
-				} else {
-					flush(h, s, 1)
-				}
+			if start >= 0 {
+				flush(input[start:end], nt)
 			}
-			header, start, end = pos, next, next
-		} else if header >= 0 {
+			write(input[pos:next])
+			start, end = next, next
+		} else if start >= 0 {
 			end += copy(input[end:], input[pos:eol])
 		}
 		pos = next
 	}
-	writer.Wait()
-	if header >= 0 {
-		flush(input[header:start], input[start:end], nt)
+	if start >= 0 {
+		flush(input[start:end], nt)
 	}
 }

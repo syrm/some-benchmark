@@ -1,16 +1,20 @@
-// jsonparse, table opt (SPEC.md §5.4 and annex A.5), C#, no library. The single's algorithm: the
-// program writes the document of n records itself as compact JSON (members in alphabetical order,
-// every string through an escaping function, numbers in the standard library's shortest form) and
-// encodes it once in UTF-8, then 10 times, one round after the other: parses the bytes with a
-// hand-written recursive-descent parser (one method per kind of value) into a tree of nodes
-// allocated one by one (one object per node, a base class with a kind field; objects: List of
-// (key, node) pairs in text order, arrays: List of nodes, strings decoded into their own buffer),
-// walks the tree recursively and leaves it to the garbage collector. Prints the length of the text
-// and the counters summed over the 10 walks.
-// One feature of §5.4, family 1: the walk of an array of at least ParMin elements (the records) is
-// split into BENCH_CPU contiguous blocks, walked by Parallel.For with at most BENCH_CPU threads, and
-// their counters are added. The parser stays sequential; the pairs of an object are already values
-// (a record struct inline in its List).
+// jsonparse, opt table (SPEC.md §5.4, annex A.5): a copy of the single program, as §5.4
+// allows when no family gains 3 %; the trials and their measurements are in JOURNAL.md. The
+// walk of the records split into BENCH_CPU blocks, each on its own thread of Parallel.For
+// (family 1), took 1.000 × the single's time on the bench machine: the parse, sequential,
+// takes most of the time, and the rounds may not run in parallel (§5.4). Splitting the parse
+// itself would need an extra pass over the text to find where the records start, which is more
+// work. The pairs of an object are already values (family 3), and C# has no standard arena
+// (family 7). The single's description follows.
+//
+// jsonparse, table single (SPEC.md, annex A.5), C#, no library. The program writes the document of
+// n records itself as compact JSON (members in alphabetical order, every string through an escaping
+// function, numbers in the standard library's shortest form) and encodes it once in UTF-8, then 10
+// times: parses the bytes with a hand-written recursive-descent parser (one method per kind of
+// value) into a tree of nodes allocated one by one (one object per node, a base class with a kind
+// field; objects: List of (key, node) pairs in text order, arrays: List of nodes, strings decoded
+// into their own buffer), walks the tree recursively and leaves it to the garbage collector. Prints
+// the length of the text and the counters summed over the 10 walks.
 // Not verified: written without a .NET SDK at hand, never compiled nor run.
 
 using System.Globalization;
@@ -370,14 +374,9 @@ sealed class Parser
 
 sealed class Counters
 {
-    // The smallest array whose elements are walked by several threads.
-    const int ParMin = 256;
-
     public long Objects, Arrays, Strings, StringBytes, Trues, Integers, Quarters;
 
-    // The walk of the single; with t > 1, the elements of a large array are split into t contiguous
-    // blocks, each walked by a thread of Parallel.For (sums: the same in any order).
-    public void Visit(Node n, int t)
+    public void Visit(Node n)
     {
         switch (n.Kind)
         {
@@ -386,32 +385,13 @@ sealed class Counters
                 foreach (Member m in ((ObjectNode)n).Members)
                 {
                     StringBytes += m.KeyLength;
-                    Visit(m.Value, t);
+                    Visit(m.Value);
                 }
                 break;
             case NodeKind.Array:
-                {
-                    Arrays++;
-                    List<Node> items = ((ArrayNode)n).Items;
-                    if (t > 1 && items.Count >= ParMin)
-                    {
-                        int size = (items.Count + t - 1) / t;
-                        var parts = new Counters[(items.Count + size - 1) / size];
-                        Parallel.For(0, parts.Length, new ParallelOptions { MaxDegreeOfParallelism = t }, block =>
-                        {
-                            var part = new Counters(); // allocated by its thread
-                            int end = Math.Min((block + 1) * size, items.Count);
-                            for (int k = block * size; k < end; k++) part.Visit(items[k], 1);
-                            parts[block] = part;
-                        });
-                        foreach (Counters p in parts) Add(p);
-                    }
-                    else
-                    {
-                        foreach (Node v in items) Visit(v, t);
-                    }
-                    break;
-                }
+                Arrays++;
+                foreach (Node v in ((ArrayNode)n).Items) Visit(v);
+                break;
             case NodeKind.String:
                 Strings++;
                 StringBytes += ((StringNode)n).Length;
@@ -426,17 +406,6 @@ sealed class Counters
                 Trues++;
                 break;
         }
-    }
-
-    void Add(Counters c)
-    {
-        Objects += c.Objects;
-        Arrays += c.Arrays;
-        Strings += c.Strings;
-        StringBytes += c.StringBytes;
-        Trues += c.Trues;
-        Integers += c.Integers;
-        Quarters += c.Quarters;
     }
 }
 
@@ -540,22 +509,15 @@ static class Program
         return root;
     }
 
-    // BENCH_CPU when it holds a positive number, else the processors available.
-    static int Threads() =>
-        int.TryParse(Environment.GetEnvironmentVariable("BENCH_CPU"), NumberStyles.None, CultureInfo.InvariantCulture, out int t) && t > 0
-            ? t
-            : Environment.ProcessorCount;
-
     static void Main(string[] args)
     {
         long n = args.Length > 0 ? long.Parse(args[0], CultureInfo.InvariantCulture) : 1000;
-        int t = Threads();
         byte[] text = Document(n);
         var c = new Counters();
         for (int round = 0; round < 10; round++)
         {
             Node tree = Parse(text);
-            c.Visit(tree, t);
+            c.Visit(tree);
         }
         Console.WriteLine(string.Create(CultureInfo.InvariantCulture,
             $"bytes={10L * text.Length} objects={c.Objects} arrays={c.Arrays} strings={c.Strings} stringBytes={c.StringBytes} trues={c.Trues} integers={c.Integers} quarters={c.Quarters}"));

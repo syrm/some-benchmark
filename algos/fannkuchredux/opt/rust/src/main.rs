@@ -1,13 +1,19 @@
-// fannkuch-redux, opt table (SPEC.md §5.4, annex A.3): the single's algorithm and arrays (each
-// permutation copied into perm and flipped element by element), with family 1 only, a dynamic split:
-// the n! permutations, numbered in the single's counting order, are cut into 256 blocks of
-// contiguous indices per thread, which T = BENCH_CPU std threads (thread::scope) take one after the
-// other from an atomic counter, so that a thread done early takes the blocks left. Each block
-// rebuilds the generator state at its first index (factorial number system), as the multi does;
-// the sign of a permutation's flips in the checksum follows its global index, and the integer sums
-// make the output independent of the split.
+// fannkuch-redux, opt table (SPEC.md §5.4, annex A.3): a copy of the multi program, as §5.4 allows
+// when no family gains 3 %; the trials and their measurements are in JOURNAL.md. Blocks of
+// permutations taken from an atomic counter (family 1) took 0.98 × the multi's time on the bench
+// machine: every permutation costs about the same, so the multi's static split is already balanced.
+// n is read at run time (no constant for family 2), the one hot function is already inlined
+// (family 4), the arrays are local (family 5), and nothing is boxed (family 6). The multi's
+// description follows.
+//
+// fannkuch-redux, multi table (SPEC.md, annex A.3): the single's algorithm, with the n! permutations
+// numbered in its counting order and split into T = BENCH_CPU contiguous blocks of indices
+// [n!*t/T, n!*(t+1)/T) (64-bit bounds), one std thread per block (thread::scope), created once and
+// joined. Each thread rebuilds the generator state at the first index of its block (factorial number
+// system), then flips each permutation element by element as the single does; the sign of a
+// permutation's flips in the checksum follows its global index. The checksums are added and the
+// maximums combined on the main thread.
 
-use std::sync::atomic::{AtomicI64, Ordering};
 use std::thread;
 
 fn block(n: usize, first: i64, last: i64) -> (i64, i32) {
@@ -83,27 +89,9 @@ fn main() {
     let n: usize = std::env::args().nth(1).and_then(|s| s.parse().ok()).unwrap_or(11);
     let nt = threads();
     let total: i64 = (1..=n as i64).product();
-    // 256 blocks per thread: the threads end within one block (1/256 of a share) of each other,
-    // and rebuilding the state at a block start costs only a few hundred moves.
-    let blocks = nt * 256;
-    let next = AtomicI64::new(0);
     let (checksum, max_flips) = thread::scope(|scope| {
         let running: Vec<_> = (0..nt)
-            .map(|_| {
-                let next = &next;
-                scope.spawn(move || {
-                    let (mut c, mut m) = (0i64, 0i32);
-                    loop {
-                        let b = next.fetch_add(1, Ordering::Relaxed);
-                        if b >= blocks {
-                            return (c, m);
-                        }
-                        let (bc, bm) = block(n, total * b / blocks, total * (b + 1) / blocks);
-                        c += bc;
-                        m = m.max(bm);
-                    }
-                })
-            })
+            .map(|t| scope.spawn(move || block(n, total * t / nt, total * (t + 1) / nt)))
             .collect();
         running.into_iter().map(|h| h.join().unwrap()).fold((0i64, 0i32), |(c, m), (bc, bm)| (c + bc, m.max(bm)))
     });

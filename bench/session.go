@@ -23,7 +23,9 @@ type session struct {
 	algo  *suite.Algo
 	input string // ALGO/input.txt; empty: the programs read nothing
 	args  string // ALGO/args.txt
-	sizes suite.Sizes
+	// duelOnly: the programs of the selection only, without the witnesses of the opt table (duel).
+	duelOnly bool
+	sizes    suite.Sizes
 }
 
 func (c *config) open(name string) (*session, error) {
@@ -79,6 +81,44 @@ func (s *session) runs(table string) ([]suite.Run, error) {
 		}
 	}
 	return out, nil
+}
+
+// tableRuns are the programs a table measures: its own (runs), and for the opt table its witnesses.
+func (s *session) tableRuns(table string) ([]suite.Run, error) {
+	runs, err := s.runs(table)
+	if err != nil || table != "opt" || s.duelOnly {
+		return runs, err
+	}
+	w, err := s.witnesses(runs)
+	return append(runs, w...), err
+}
+
+// witnesses are, for the programs opt of a table, every langage pur single and multi program of
+// their languages (SPEC §5.4, "Jamais plus lent"): an opt program must beat the fastest of them by 3 %
+// at least, measured together, in the same rounds and on the opt size. They are measured whatever
+// FILTER keeps, published with the table and never ranked in it: in the results of opt, a
+// witness is a label without the suffix -opt.
+func (s *session) witnesses(opt []suite.Run) ([]suite.Run, error) {
+	langs := map[string]bool{}
+	for _, r := range opt {
+		langs[suite.LangOf(r.Label)] = true
+	}
+	all, err := s.algo.Runs(suite.Selection{})
+	if err != nil {
+		return nil, err
+	}
+	var out []suite.Run
+	for _, r := range all {
+		if langs[suite.LangOf(r.Label)] && (s.sizes.In("multi", r.Label) || s.sizes.In("single", r.Label) || s.sizes.In("all", r.Label)) {
+			out = append(out, r)
+		}
+	}
+	return out, nil
+}
+
+// isWitness says whether label is a witness of the opt table (see witnesses).
+func isWitness(table, label string) bool {
+	return table == "opt" && !strings.HasSuffix(label, "-opt")
 }
 
 // workload is what the programs get for one size: arguments, standard input, and its name in the
@@ -158,6 +198,11 @@ const (
 	noRefLimit = 60 * time.Second
 )
 
+// startupAlgo is the program that does nothing of each language (SPEC §9.3): its time, published as
+// a landmark under each table, is not ranked; Java takes about 30 times the start-up of Rust, so
+// its MAX_TIME is noRefLimit, not refFactor times the reference.
+const startupAlgo = "startup"
+
 // referenceLabel is the label of the reference program of a table: Rust's (SPEC §2).
 func referenceLabel(table string) string {
 	switch table {
@@ -174,6 +219,9 @@ func referenceLabel(table string) string {
 func (s *session) maxTimeRule() string {
 	if s.maxTime != "" {
 		return s.maxTime
+	}
+	if s.algo.Name == startupAlgo {
+		return seconds(noRefLimit)
 	}
 	return strconv.Itoa(refFactor) + "x-reference"
 }
@@ -248,7 +296,7 @@ func (s *session) trials(table string, w workload, tmp string) (*trial, error) {
 		}
 		ref = h
 	}
-	runs, err := s.runs(table)
+	runs, err := s.tableRuns(table)
 	if err != nil {
 		return nil, err
 	}
@@ -259,7 +307,7 @@ func (s *session) trials(table string, w workload, tmp string) (*trial, error) {
 	}
 	limit := s.givenLimit()
 	var ran []suite.Run
-	hashOf, count := map[string]string{}, map[string]int{}
+	hashOf, count, msOf := map[string]string{}, map[string]int{}, map[string]int64{}
 	outFile := filepath.Join(tmp, "trial.out")
 	defer os.Remove(outFile)
 	for _, r := range runs {
@@ -269,7 +317,8 @@ func (s *session) trials(table string, w workload, tmp string) (*trial, error) {
 		}
 		ms, code := s.timed(r, w, out, limit)
 		out.Close()
-		if s.maxTime == "" && r.Label == ref0 && code == 0 {
+		msOf[r.Label] = ms
+		if s.maxTime == "" && r.Label == ref0 && code == 0 && s.algo.Name != startupAlgo {
 			limit = refFactor * time.Duration(ms) * time.Millisecond
 		}
 		switch {
@@ -320,7 +369,35 @@ func (s *session) trials(table string, w workload, tmp string) (*trial, error) {
 		}
 	}
 	t.hash = ref
+	s.halfCheck(t, w, msOf, limit)
 	return t, nil
+}
+
+// halfWork is the reason of a program left out by halfCheck, which the report translates.
+const halfWork = "n/2 takes more than 3/4 of the time of n"
+
+// halfCheck runs the admitted programs of threadring and virtualthreads again at n/2 and leaves
+// out those whose time there exceeds three quarters of their trial time at n (SPEC §9.1): their
+// output can be computed without doing the work, which takes about half the time at n/2.
+func (s *session) halfCheck(t *trial, w workload, msOf map[string]int64, limit time.Duration) {
+	if s.algo.Name != "threadring" && s.algo.Name != "virtualthreads" {
+		return
+	}
+	n, err := strconv.Atoi(strings.TrimSpace(w.args))
+	if err != nil || n < 2 {
+		return
+	}
+	half := workload{args: strconv.Itoa(n / 2), input: w.input, desc: w.desc}
+	var kept []suite.Run
+	for _, r := range t.measured {
+		ms, code := s.timed(r, half, nil, limit)
+		if code == 0 && 4*ms > 3*msOf[r.Label] {
+			t.failed = append(t.failed, r.Label+"\t"+halfWork)
+			continue
+		}
+		kept = append(kept, r)
+	}
+	t.measured = kept
 }
 
 // record adds the reference output of a size to ALGO/expected-sha256.txt.
