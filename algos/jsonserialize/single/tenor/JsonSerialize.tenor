@@ -71,7 +71,8 @@ public class JsonSerialize {
         }
     }
 
-    static final class Pair {
+    /** A member: a struct, held in the list itself, as Rust's tuple in its Vec (SPEC.md, annex A.6). */
+    static struct Pair {
         final String key;
         final Node value;
 
@@ -130,64 +131,86 @@ public class JsonSerialize {
         }
     }
 
-    /** A byte buffer born empty, its array doubled when full. */
+    /** A byte buffer born empty, its array doubled when full (as Rust's Vec<u8>). */
     static final class Bytes {
         uint8[] bytes = new uint8[64];
         uint64 length;
 
-        void add(uint8 b) {
-            if (length == bytes.length) {
-                uint8[] bigger = new uint8[2 * length];
+        /** Room for n more bytes: the array doubled until they fit. */
+        void reserve(uint64 n) {
+            if (length + n > bytes.length) {
+                uint64 size = 2 * bytes.length;
+                while (size < length + n) {
+                    size = 2 * size;
+                }
+                uint8[] bigger = new uint8[size];
                 System.arraycopy(bytes, 0, bigger, 0, length);
                 bytes = bigger;
+            }
+        }
+
+        void add(uint8 b) {
+            if (length == bytes.length) {
+                reserve(1);
             }
             bytes[length] = b;
             length = length + 1;
         }
 
+        /** The bytes of b, copied at once (Rust's extend_from_slice). */
         void addAll(uint8[] b) {
-            for (uint64 k = 0; k < b.length; k = k + 1) {
-                add(b[k]);
-            }
+            reserve(b.length);
+            System.arraycopy(b, 0, bytes, length, b.length);
+            length = length + b.length;
         }
 
-        /** The characters of s, all under 0x80: one byte each. */
-        void ascii(String s) {
-            for (uint64 k = 0; k < s.length(); k = k + 1) {
-                add((uint8) s.charAt(k));
-            }
+        /** The UTF-8 bytes of s, copied at once, without an intermediate array. */
+        void text(String s) {
+            uint64 n = s.byteLength();
+            reserve(n);
+            s.copyUtf8To(bytes, length);
+            length = length + n;
         }
     }
 
-    static final String HEX = "0123456789abcdef";
+    // The escapes and literals, as bytes (Rust writes b"\\\"" and b"true").
+    static final uint8[] ESC_QUOTE = "\\\"".toUtf8();
+    static final uint8[] ESC_BACKSLASH = "\\\\".toUtf8();
+    static final uint8[] ESC_NEWLINE = "\\n".toUtf8();
+    static final uint8[] ESC_RETURN = "\\r".toUtf8();
+    static final uint8[] ESC_TAB = "\\t".toUtf8();
+    static final uint8[] ESC_U00 = "\\u00".toUtf8();
+    static final uint8[] TRUE_BYTES = "true".toUtf8();
+    static final uint8[] FALSE_BYTES = "false".toUtf8();
+    static final uint8[] HEX = "0123456789abcdef".toUtf8();
 
     /**
-     * Escapes quote, backslash, newline, carriage return and tab as \" \\ \n \r \t, the other
-     * characters under 0x20 as a backslash, u00 and two lowercase hex digits; the rest as is, in
-     * UTF-8 (a String holds code points: one beyond 0x7F goes through the standard encoder).
+     * Escapes quote, backslash, newline, carriage return and tab as \" \\ \n \r \t, the other bytes
+     * under 0x20 as a backslash, u00 and two lowercase hex digits; the rest as is. Walks the UTF-8
+     * bytes of s, as Rust walks s.as_bytes(): a byte of a multi-byte character is at least 0x80 and
+     * is copied as is.
      */
     static void string(Bytes out, String s) {
         out.add(34);
-        for (uint64 k = 0; k < s.length(); k = k + 1) {
-            char c = s.charAt(k);
-            if (c == '"') {
-                out.ascii("\\\"");
-            } else if (c == '\\') {
-                out.ascii("\\\\");
-            } else if (c == '\n') {
-                out.ascii("\\n");
-            } else if (c == '\r') {
-                out.ascii("\\r");
-            } else if (c == '\t') {
-                out.ascii("\\t");
-            } else if (c < ' ') {
-                out.ascii("\\u00");
-                out.add((uint8) HEX.charAt((uint64) c >> 4));
-                out.add((uint8) HEX.charAt((uint64) c & 15));
-            } else if ((uint32) c < 0x80) {
-                out.add((uint8) c);
+        uint64 n = s.byteLength();
+        for (uint64 k = 0; k < n; k = k + 1) {
+            uint8 c = s.getByte(k);
+            if (c == 34) {
+                out.addAll(ESC_QUOTE);
+            } else if (c == 92) {
+                out.addAll(ESC_BACKSLASH);
+            } else if (c == 10) {
+                out.addAll(ESC_NEWLINE);
+            } else if (c == 13) {
+                out.addAll(ESC_RETURN);
+            } else if (c == 9) {
+                out.addAll(ESC_TAB);
+            } else if (c < 0x20) {
+                out.addAll(ESC_U00);
+                out.add(HEX[(uint64) (c >> 4)]);
+                out.add(HEX[(uint64) (c & 15)]);
             } else {
-                out.addAll(s.substring(k, k + 1).toUtf8());
+                out.add(c);
             }
         }
         out.add(34);
@@ -197,13 +220,13 @@ public class JsonSerialize {
     static void write(Bytes out, Node n) {
         int32 kind = n.kind;
         if (kind == BOOL) {
-            out.ascii(((BoolNode) n).value ? "true" : "false");
+            out.addAll(((BoolNode) n).value ? TRUE_BYTES : FALSE_BYTES);
         } else if (kind == INT) {
-            out.ascii("" + ((IntNode) n).value);
+            out.text("" + ((IntNode) n).value);
         } else if (kind == FLOAT) {
             // The text of an fp64: the shortest that reads back the same value, without exponent
             // from 10^-3 to 10^7.
-            out.ascii("" + ((FloatNode) n).value);
+            out.text("" + ((FloatNode) n).value);
         } else if (kind == STRING) {
             string(out, ((StringNode) n).value);
         } else if (kind == ARRAY) {

@@ -193,7 +193,9 @@ directive dans le code, reste permis.
 3. **La disposition mémoire** : types valeur (`struct` en C# et en Tenor, `object` plutôt que
    `ref object` en Nim), tableaux de structures (AoS) ou structures de tableaux (SoA, `new<aos>` /
    `new<soa>` de Tenor), compacité des structures (`new<bitpacked>` de Tenor, ordre et taille des
-   champs, `@Align`).
+   champs, `@Align`). Une valeur que la structure imposée d'un algorithme range déjà dans une
+   liste en single (la paire clé-nœud de jsonparse et jsonserialize, annexe A.5 et A.6) n'en fait
+   pas partie : elle est un `struct` dans tous les tableaux.
 4. **Le contrôle de l'inlining** : forcer ou interdire (`inline`, `always_inline` / `noinline` en
    C, `#[inline(always)]` / `#[inline(never)]` en Rust, `inline fn` et `@call(.always_inline, …)`
    en Zig, `{.inline.}` en Nim, `AggressiveInlining` en C#, `//go:noinline` en Go).
@@ -1205,6 +1207,10 @@ Arguments : `n` en premier argument (1000 si absent). Le tableau single utilise 
   de hachage**. **Tableau** : liste dynamique de nœuds. Ces listes sont le tableau dynamique de
   base du langage (`realloc` doublé en C, `Vec`, `std.ArrayList`, `seq`, slice, `ArrayList`,
   `List<T>`).
+- **Paire** : seuls les nœuds sont alloués un par un. La paire (clé, nœud) est une valeur rangée
+  dans la liste elle-même, comme le tuple d'un `Vec` en Rust : `struct` en C, Zig, Go, C# et
+  Tenor, `object` en Nim. Java, sans type valeur, en fait un objet (`record`). Ce `struct` fait
+  partie de la structure imposée, pas de la famille 3 du §5.4.
 - **Chaîne** (et clé) : décodée dans un tampon propre au nœud (octets UTF-8), échappements
   compris : `\" \\ \/ \b \f \n \r \t` et `\uXXXX`, paires de substitution réunies, encodé en
   UTF-8. Le tampon est alloué à la longueur brute (le décodé n'est jamais plus long).
@@ -1335,6 +1341,9 @@ Arguments : `n` en premier argument (1000 si absent). Le tableau single utilise 
   langage (`malloc`, `Box`, `new`, `allocator.create`, le ramasse-miettes).
   - Un **objet** est une liste dynamique ordonnée de paires (clé, nœud), dans l'ordre
     d'insertion, **sans table de hachage**. Les clés sont les chaînes constantes du programme.
+    La paire est une valeur rangée dans la liste, pas un nœud : `struct` en C, Zig, Go, C# et
+    Tenor, tuple en Rust, `object` en Nim ; Java, sans type valeur, en fait un objet. Comme pour
+    jsonparse (A.5), ce `struct` fait partie de la structure imposée, pas de la famille 3 du §5.4.
   - Un **tableau** est une liste dynamique de nœuds.
   - Les listes dynamiques (du langage ou de sa bibliothèque standard : `Vec`, `ArrayList`,
     `List`, `seq`, slice, ou `realloc` doublé) naissent vides et grandissent à l'ajout.

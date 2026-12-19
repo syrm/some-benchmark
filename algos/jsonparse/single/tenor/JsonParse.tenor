@@ -123,6 +123,11 @@ public class JsonParse {
     static final int32 FALSE = 6;
     static final int32 NULL = 7;
 
+    // The literals, as the bytes they are compared to (Rust compares to b"true").
+    static final uint8[] TRUE_BYTES = "true".toUtf8();
+    static final uint8[] FALSE_BYTES = "false".toUtf8();
+    static final uint8[] NULL_BYTES = "null".toUtf8();
+
     /** A node, allocated one by one: its kind, and the fields of its subclass (none for true, false, null). */
     static class Node {
         final int32 kind;
@@ -132,8 +137,11 @@ public class JsonParse {
         }
     }
 
-    /** A member: its key decoded into a buffer of the raw length, of which keyLength bytes are used. */
-    static final class Member {
+    /**
+     * A member: its key decoded into a buffer of the raw length, of which keyLength bytes are used.
+     * A struct, held in the list itself, as Rust's tuple in its Vec (SPEC.md, annex A.5).
+     */
+    static struct Member {
         final uint8[] key;
         final uint64 keyLength;
         final Node value;
@@ -241,13 +249,13 @@ public class JsonParse {
                 return new StringNode(bytes, length);
             }
             if (c == 116) {
-                return literal("true", TRUE);
+                return literal(TRUE_BYTES, TRUE);
             }
             if (c == 102) {
-                return literal("false", FALSE);
+                return literal(FALSE_BYTES, FALSE);
             }
             if (c == 110) {
-                return literal("null", NULL);
+                return literal(NULL_BYTES, NULL);
             }
             if (c == 45 or (c >= 48 and c <= 57)) {
                 return number();
@@ -476,11 +484,13 @@ public class JsonParse {
                 digits();
             }
             if (real) {
-                StringBuilder t = new StringBuilder();
-                for (uint64 k = start; k < i; k = k + 1) {
-                    t.append((char) s[k]);
+                String text;
+                try {
+                    text = String.fromUtf8(s, start, i - start); // as Rust's from_utf8 on the slice
+                } catch (tenor.io.charset.CharacterCodingException e) {
+                    throw error();
                 }
-                return new RealNode(Numbers.parseFp64(t.toString()));
+                return new RealNode(Numbers.parseFp64(text));
             }
             if (overflow or ((not negative) and v == min)) {
                 throw error(); // beyond int64
@@ -500,8 +510,7 @@ public class JsonParse {
             }
         }
 
-        Node literal(String word, int32 kind) {
-            uint8[] w = word.toUtf8();
+        Node literal(uint8[] w, int32 kind) {
             if (i + w.length > s.length) {
                 throw error();
             }
