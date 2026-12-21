@@ -83,6 +83,8 @@ func TestDOM(t *testing.T) {
 	check := `(() => {
 const assert = (flag, what) => { if (!flag) throw Error('DOM test failed: ' + what); };
 const row = () => document.querySelector('#t tr.row');
+assert(document.querySelector('#met [data-v="cost"]').getAttribute('aria-pressed') === 'true' && document.querySelector('#met button').dataset.v === 'cost', 'opens on the cost, first measure');
+assert(/^Le moins coûteux\nLe coût d'un programme est son temps réel multiplié par sa mémoire/.test(document.querySelector('#win .tip').title), 'cost subtitle tooltip');
 assert(row().querySelector('b').textContent === 'N < 8 & <em>exact</em>' && !row().querySelector('em'), 'escaped name');
 row().click();
 assert(row().getAttribute('aria-expanded') === 'true' && document.querySelector('.det tbody tr'), 'details open');
@@ -93,7 +95,7 @@ assert(!document.querySelector('.det') && row() === document.activeElement, 'det
 const shown = () => [...document.querySelectorAll('#tbl button')].filter(b => !b.hidden).map(b => b.dataset.v).join(' ');
 assert(!document.querySelector('#cat').hidden && !shown().includes('eco'), 'langage pur tables');
 document.querySelector('#cat [data-v="eco"]').click();
-assert(shown() === 'eco-single' && document.querySelector('#tbl [data-v="eco-single"]').getAttribute('aria-pressed') === 'true' && document.querySelector('#podh').textContent.includes('écosystème'), 'écosystème category');
+assert(shown() === 'eco-single' && document.querySelector('#tbl [data-v="eco-single"]').getAttribute('aria-pressed') === 'true' && document.querySelector('#podh .tip').title.includes('écosystème'), 'écosystème category');
 document.querySelector('#cat [data-v="pur"]').click();
 assert(document.querySelector('#tbl [data-v="multi"]').getAttribute('aria-pressed') === 'true', 'back to langage pur');
 document.querySelector('#tbl [data-v="opt"]').click();
@@ -103,12 +105,20 @@ assert(det.includes('rust-single') && det.includes('témoin, non classé') && de
 row().click();
 assert(!document.querySelector('#startup').textContent, 'no start-up line without its results');
 document.querySelector('#tbl [data-v="single"]').click();
+document.querySelector('#met [data-v="wall"]').click();
 const up = document.querySelector('#startup').textContent;
 assert(/Démarrage.*:C 0,8\u00a0msJava 45\u00a0ms/.test(up), 'start-up line: ' + up);
 document.querySelector('#met [data-v="mem"]').click();
-assert(document.querySelector('#gridh').textContent.includes('Mémoire') && document.querySelectorAll('#pod .r').length === 0 && document.querySelector('#pod').textContent.includes('Seul le temps réel est classé'), 'memory metric: shown, not ranked');
+assert(document.querySelector('#gridh').textContent.includes('Mémoire') && document.querySelectorAll('#pod .r').length === 0 && document.querySelector('#pod').textContent.includes('Seuls le temps réel et le coût'), 'memory metric: shown, not ranked');
 assert(/C 1,5\u00a0MioJava 41,0\u00a0Mio/.test(document.querySelector('#startup').textContent), 'start-up memory');
 assert(![...document.querySelectorAll('#t .chip')].some(c => /^c[123l]$/.test(c.classList[1]) && !/Échec|&gt;|>/.test(c.textContent)), 'memory: no rank in the grid');
+document.querySelector('#met [data-v="cost"]').click();
+assert(document.querySelector('#gridh').textContent.includes('Coût') && document.querySelectorAll('#pod .r').length > 0 && document.querySelector('#podh').textContent === 'Score au coût (×1 = Rust)', 'cost metric: ranked and scored');
+assert([...document.querySelectorAll('#t td[title]')].some(td => /s de temps réel × .* Mio de mémoire/.test(td.title)) && [...document.querySelectorAll('#pod .r')].some(d => /Face à Rust : temps réel ×.*, mémoire ×/.test(d.title)), 'cost split in the tooltips');
+assert(/C 0,00120\u00a0Mio·sJava 1,8/.test(document.querySelector('#startup').textContent), 'start-up cost: ' + document.querySelector('#startup').textContent);
+row().click();
+assert([...document.querySelectorAll('.det th')].some(th => th.textContent === 'Coût') && /Mio·s/.test(document.querySelector('.det tbody').textContent), 'cost column in the details');
+row().click();
 document.querySelector('#met [data-v="wall"]').click();
 assert(document.querySelectorAll('#pod .r').length > 0, 'wall time: ranked');
 location.hash = '#methode';
