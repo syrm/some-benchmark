@@ -1,15 +1,15 @@
-// Optimized table (see algos/OPT.md): the program of the multi-thread table. The 16 x BENCH_CPU
-// blocks taken dynamically measured slower on this input (1.71 s against 1.66 s), and an
-// optimized program is never slower than the single and multi programs of its language.
-//
-import tenor.math.Numbers;
+// fannkuch-redux, opt table (SPEC.md §5.4, annex A.3): the single's algorithm and arrays (each
+// permutation copied into perm and flipped element by element), with family 1 only, a dynamic split:
+// the n! permutations, numbered in the single's counting order, are cut into 256 blocks of
+// contiguous indices per thread, which T = BENCH_CPU Threads take one after the other from an
+// atomic counter (AtomicInt64), so that a thread done early takes the blocks left. Each block
+// rebuilds the generator state at its first index (factorial number system), as the multi does;
+// the sign of a permutation's flips in the checksum follows its global index, and the integer sums
+// make the output independent of the split.
 
-/**
- * fannkuch-redux, multithreaded, the plain algorithm of the multi-thread table (see
- * multi/README.md): the n! permutations, in the counting order of the single-thread program,
- * split into BENCH_CPU contiguous blocks of indices, one Thread per block; each thread rebuilds
- * the generator state at the start of its block (factorial number system).
- */
+import tenor.math.Numbers;
+import tenor.util.concurrent.AtomicInt64;
+
 public class FannkuchRedux {
     static final class Block implements Runnable {
         final int32 n;
@@ -100,8 +100,42 @@ public class FannkuchRedux {
                     p = p + 1;
                 }
             }
-            checksums[slot] = checksum;
-            flipsOut[slot] = maxFlips;
+            // A thread runs several blocks: its slot gathers them.
+            checksums[slot] = checksums[slot] + checksum;
+            if (maxFlips > flipsOut[slot]) {
+                flipsOut[slot] = maxFlips;
+            }
+        }
+    }
+
+    /** Takes blocks of indices from a shared counter until none is left; its results go to slot. */
+    static final class Worker implements Runnable {
+        final int32 n;
+        final int64 total;
+        final int64 blocks;
+        final AtomicInt64 next;
+        final int64[] checksums;
+        final int32[] flipsOut;
+        final int32 slot;
+
+        Worker(int32 n, int64 total, int64 blocks, AtomicInt64 next, int64[] checksums, int32[] flipsOut, int32 slot) {
+            this.n = n;
+            this.total = total;
+            this.blocks = blocks;
+            this.next = next;
+            this.checksums = checksums;
+            this.flipsOut = flipsOut;
+            this.slot = slot;
+        }
+
+        public void run() {
+            while (true) {
+                int64 b = next.addAndGet(1) - 1;
+                if (b >= blocks) {
+                    return;
+                }
+                new Block(n, total * b / blocks, total * (b + 1) / blocks, checksums, flipsOut, slot).run();
+            }
         }
     }
 
@@ -129,11 +163,11 @@ public class FannkuchRedux {
         }
         int64[] checksums = new int64[(uint64) nt];
         int32[] flips = new int32[(uint64) nt];
+        // 256 blocks per thread: the threads end within one block (1/256 of a share) of each other.
+        AtomicInt64 next = new AtomicInt64(0);
         Thread[] running = new Thread[(uint64) nt];
         for (int32 t = 0; t < nt; t = t + 1) {
-            int64 first = total * (int64) t / (int64) nt;
-            int64 last = total * (int64) (t + 1) / (int64) nt;
-            running[t] = new Thread(new Block(n, first, last, checksums, flips, t));
+            running[t] = new Thread(new Worker(n, total, 256 * (int64) nt, next, checksums, flips, t));
             running[t].start();
         }
         int64 checksum = 0;
