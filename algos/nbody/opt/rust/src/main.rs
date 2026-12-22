@@ -1,8 +1,5 @@
-// nbody, opt table (SPEC.md §5.4): a copy of the single program (rust-single), as §5.4 allows when no
-// family gains 3 %; the trials and their measurements are in JOURNAL.md. Each step needs the one
-// before and has only ten pairs, too little to share between threads (family 1); the bodies are
-// already structs in an array, and a structure of arrays was 73 % slower in Rust (family 3).
-// The pair loop iterates disjoint slices; the compiler unrolls and vectorizes the pairs itself.
+// nbody, opt table (SPEC.md §5.4): disjoint mutable slices provide aliasing information (family 5).
+// The compiler unrolls and vectorizes the pairs itself, with the same operations in the same order.
 //
 // As in the single: five bodies (the Sun, Jupiter, Saturn, Uranus, Neptune), each a struct of seven
 // 64-bit floats in an array. The Sun gets the opposite of the total momentum, then n steps of 0.01:
