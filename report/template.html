@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Benchmarks par langage</title>
-<meta name="claude:search" content="Tableau de résultats de benchmarks (Benchmarks Game et autres) comparant Tenor, C, Rust, Zig, Nim, Go, Java et C#. Une ligne par benchmark, une colonne par langage, chaque cellule colorée selon son rang (1er, 2e, 3e, dernier). Deux catégories, chacune avec son propre classement : langage pur (multi-thread, mono-thread et optimisé) et écosystème (bibliothèques, multi-thread et mono-thread) ; classés d'abord au coût (temps × mémoire) ; on bascule aussi vers le temps réel, le temps CPU ou la mémoire, et on déplie une ligne pour voir chaque programme.">
+<meta name="claude:search" content="Tableau de résultats de benchmarks (Benchmarks Game et autres) comparant Tenor, C, Rust, Zig, Nim, Go, Java et C#. Une ligne par benchmark, une colonne par langage, chaque cellule colorée selon son rang (1er, 2e, 3e, dernier). Deux catégories, chacune avec son propre classement : langage pur (multi-thread, mono-thread et optimisé) et écosystème (bibliothèques, multi-thread et mono-thread) ; classés d'abord en mémoire × temps ; on bascule aussi vers le temps réel, le temps CPU ou la mémoire, et on déplie une ligne pour voir chaque programme.">
 <style>
 /* VOICE work: a results sheet read by people who benchmark compilers
    IDEA the ranked results grid of a timing sheet, like the one the user showed
@@ -49,10 +49,15 @@ h1{font-size:clamp(28px,4vw,42px);line-height:1.08;letter-spacing:-.02em;margin:
 .top{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:24px 40px;margin-top:28px;align-items:start}
 .ctl{display:grid;gap:14px}
 .seg{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
-.seg span{font-size:14px;color:var(--mute);width:7.5em}
+.seg span{font-size:14px;color:var(--mute);width:8.5em}
 .seg button{font:inherit;font-size:15px;min-height:44px;padding:0 16px;border-radius:8px;border:1px solid var(--line);background:var(--bg);color:var(--ink);cursor:pointer}
 .seg button[aria-pressed=true]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
 .seg[hidden],.seg button[hidden]{display:none}
+/* The measures published without a ranking (CPU time, memory, empty program): set apart, on a grey ground; pressed, filled like every other button */
+.seg.lite button{background:var(--soft);border-color:var(--line)}
+.seg.lite button[aria-pressed=true]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+.nrt{margin:0;font-size:15px;color:var(--ink);max-width:36em}
+#t.unranked td .plain{color:var(--mute)}
 .seg button:focus-visible,tr.row:focus-visible{outline:2px solid var(--r2);outline-offset:2px}
 .legend{display:flex;flex-wrap:wrap;gap:8px;align-items:center;font-size:14px;color:var(--mute)}
 .legend+.legend{margin-top:8px}
@@ -66,8 +71,7 @@ h1{font-size:clamp(28px,4vw,42px);line-height:1.08;letter-spacing:-.02em;margin:
 .pod .pp{font-size:13px;color:var(--mute);margin:12px 0 4px}
 .grid{margin-top:32px}
 .scroll{overflow-x:auto;border:1px solid var(--line);border-radius:10px}
-.startup{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 14px;margin:12px 2px 0;font-size:14px;color:var(--mute);font-variant-numeric:tabular-nums}.startup:empty{display:none}
-.startup .lab{color:var(--ink);font-weight:600;margin-right:2px}.startup .it{white-space:nowrap}.startup .it b{color:var(--ink);font-weight:600}
+#t.startup td:not(:first-child),#t.startup th:not(:first-child){text-align:right}
 table{border-collapse:collapse;width:100%;font-variant-numeric:tabular-nums}
 th{font-size:13px;font-weight:600;color:var(--mute);text-align:center;padding:12px 10px;border-bottom:1px solid var(--line);white-space:nowrap}
 th:first-child,td:first-child{text-align:left}
@@ -88,7 +92,7 @@ tr.det td{background:var(--soft);white-space:normal}tr.det>td{padding:12px 16px}
 .det table td{white-space:nowrap}.det table td.st,.det th.st{text-align:left;white-space:normal}.det table td.st:last-child,.det th.st:last-child{min-width:7em;max-width:18em}
 .det td,.det th{text-align:right;border:0;padding:3px 14px 3px 0;background:none}
 #podh{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-th .tip,.det .tip,.startup .tip,.win .tip,#podh .tip{cursor:help;border-bottom:1px dotted currentColor}
+th .tip,.det .tip,.win .tip,#podh .tip{cursor:help;border-bottom:1px dotted currentColor}
 .src{display:inline-flex;align-items:center;gap:4px;min-height:32px;padding:0 12px;border:1px solid var(--line);border-radius:999px;color:var(--ink);background:var(--bg);font-size:13px;font-weight:600;text-decoration:none;white-space:nowrap}
 .src:hover{border-color:var(--ink)}
 .src:focus-visible{outline:2px solid var(--r2);outline-offset:2px}
@@ -104,8 +108,9 @@ th .tip,.det .tip,.startup .tip,.win .tip,#podh .tip{cursor:help;border-bottom:1
     <div class="ctl">
       <div class="seg" id="cat" hidden><span>Catégorie</span><button data-v="pur" aria-pressed="true">Langage pur</button><button data-v="eco" aria-pressed="false">Écosystème</button></div>
       <div class="seg" id="tbl"><span>Tableau</span><button data-v="multi" aria-pressed="true">Multi-thread</button><button data-v="single" aria-pressed="false">Mono-thread</button><button data-v="opt" aria-pressed="false" hidden>Optimisé</button><button data-v="eco-multi" aria-pressed="false" hidden>Tâches légères</button><button data-v="eco-single" aria-pressed="false" hidden>Mono-thread</button></div>
-      <div class="seg" id="met"><span>Mesure</span><button data-v="cost" aria-pressed="true" title="Temps réel × mémoire de chaque manche, en Mio·s : un programme rapide mais gourmand, ou économe mais lent, paie les deux. Le classement principal (SPEC §9.3)">Coût</button><button data-v="wall" aria-pressed="false">Temps réel</button><button data-v="cpu" aria-pressed="false">Temps CPU</button><button data-v="mem" aria-pressed="false">Mémoire</button></div>
-      <div class="legend"><span class="chip c1">1er</span><span class="chip c2">2e</span><span class="chip c3">3e</span><span class="chip cl">dernier</span><span>classés dans chaque ligne, au coût ou au temps réel</span></div>
+      <div class="seg" id="met"><span>Classement</span><button data-v="cost" aria-pressed="true" title="Mémoire × temps : temps réel × mémoire de chaque manche, en Mio·s ; un programme rapide mais gourmand, ou économe mais lent, paie les deux. Le classement principal (SPEC §9.3)">Mémoire × temps</button><button data-v="wall" aria-pressed="false" title="Temps réel d'un nouveau processus, de bout en bout : classé, avec son propre score (SPEC §9.3)">Temps réel</button></div>
+      <div class="seg lite" id="met2"><span>Sans classement</span><button data-v="cpu" aria-pressed="false" title="Temps CPU de tous les threads : publié pour information, sans rang ni score (SPEC §9.3)">Temps CPU</button><button data-v="mem" aria-pressed="false" title="Pic de RSS du processus mesuré : non classé, les programmes sont optimisés pour la vitesse, pas pour la mémoire (SPEC §9.3)">Mémoire</button><button data-v="startup" aria-pressed="false" title="Un programme qui ne fait rien et sort, dans chaque langage : la part fixe de chaque mesure (runtime, chargement, JIT, sortie). Un repère, jamais classé (SPEC §9.3)">Programme vide</button></div>
+      <div class="legend"><span class="chip c1">1er</span><span class="chip c2">2e</span><span class="chip c3">3e</span><span class="chip cl">dernier</span><span>classés dans chaque ligne, en mémoire × temps ou en temps réel</span></div>
     </div>
     <div class="pod"><h2 id="podh">Score par langage</h2><div id="pod"></div></div>
   </div>
@@ -114,7 +119,6 @@ th .tip,.det .tip,.startup .tip,.win .tip,#podh .tip{cursor:help;border-bottom:1
   <section class="grid">
     <h2 id="gridh"></h2>
     <div class="scroll"><table id="t"></table></div>
-    <p class="startup" id="startup"></p>
   </section>
 </main>
 <footer class="band foot rep"><p><a class="more" href="#methode">Méthode, calcul du score et règles du tableau optimisé →</a></p><p><a class="more" href="#spec">Spécification complète du benchmark (SPEC) →</a></p><p class="facts" id="facts"></p><p class="facts">Python n'est plus testé : bien trop lent, il dépassait 10 s sur presque tous les benchmarks.</p></footer>
@@ -144,10 +148,12 @@ for (const v of VERSIONS) for (const rows of [...Object.values(v.data.tables || 
 const METRIC = {wall: {h: 'Temps réel (secondes, médiane, plus bas = mieux)', fmt: v => v.toFixed(v < 10 ? 3 : 2), unit: 's'},
                 cpu: {h: 'Temps CPU (secondes, médiane, plus bas = mieux)', fmt: v => v.toFixed(v < 10 ? 3 : 2), unit: 's'},
                 mem: {h: 'Mémoire résidente maximale (Mio, médiane, plus bas = mieux)', fmt: v => v < 10 ? v.toFixed(1) : v.toFixed(0), unit: 'Mio'},
-                cost: {h: 'Coût : temps réel × mémoire de chaque manche (Mio·s, médiane, plus bas = mieux)', unit: 'Mio·s',
+                cost: {h: 'Mémoire × temps : temps réel × mémoire de chaque manche (Mio·s, médiane, plus bas = mieux)', unit: 'Mio·s',
                       // three significant digits, whatever the order of magnitude (a program that
                       // does nothing costs a few thousandths of Mio·s, a big one thousands)
-                      fmt: v => v >= 100 ? v.toFixed(0) : v.toPrecision(3)}};
+                      fmt: v => v >= 100 ? v.toFixed(0) : v.toPrecision(3)},
+                // Not a measure of the grid: the programs that do nothing, every measure side by side (renderStartup()).
+                startup: {h: 'Programme vide : la part fixe de chaque mesure (médiane des manches)'}};
 const fmtCost = METRIC.cost.fmt;
 const esc = s => String(s).replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
 let state = {tbl: 'multi', met: 'cost', open: new Set()};
@@ -368,7 +374,7 @@ function cellScoreTip(r, c, x, tbl, met) {
   const why = unscored(r, c, tbl);
   if (why) return why;
   if (x && x.slow && !x.failed && rowMax(r) && met === 'cost')
-    return `Score : plus de ${rowMax(r)} s, sa mémoire n'est pas mesurée : ce benchmark manque au coût de ce langage, dont le score devient partiel (classé à part).`;
+    return `Score : plus de ${rowMax(r)} s, sa mémoire n'est pas mesurée : ce benchmark manque à la mémoire × temps de ce langage, dont le score devient partiel (classé à part).`;
   if (x && x.slow && !x.failed && rowMax(r))
     return `Score : compté ${rowMax(r)} s (MAX_TIME), soit ×${(rowMax(r) / c.rust.v).toFixed(1).replace('.', ',')} la référence Rust ; le score du langage devient un minimum (≥).`;
   return 'Score : ce benchmark manque à ce langage. Son score devient partiel et il est classé à part : une moyenne sur moins de benchmarks ne se compare pas.';
@@ -529,12 +535,12 @@ Le tableau des tâches légères ne compte que threadring et virtualthreads, où
 </ol>
 <p>Les programmes multi-thread, optimisés et de tâches légères tournent sur ${D.cpu || 'BENCH_CPU'} cœurs physiques épinglés, le premier cœur laissé au système ; les mono-thread et threadring sur un seul cœur, que le JIT et le ramasse-miettes partagent avec le programme comme C.
 Les runtimes reçoivent ce nombre (<code>GOMAXPROCS</code>, <code>-XX:ActiveProcessorCount</code>…). Les tailles sont calibrées pour que le programme de référence dure environ une seconde (${sec('9.2')}).</p>
-<p>Le <b>coût</b> est le classement principal : le produit du temps réel et de la mémoire de chaque manche, en Mio·s, c'est-à-dire la mémoire occupée pendant le temps où elle l'est. Un programme rapide mais gourmand, ou économe mais lent, paie les deux : deux fois moins de mémoire pour deux fois plus de temps coûte autant. Le <b>temps réel</b>, celui d'un nouveau processus de bout en bout, démarrage du runtime et JIT compris, est classé aussi, avec son propre score, jamais mélangé avec celui du coût. Le <b>temps CPU</b> (tous les threads) montre le coût du parallélisme ; la <b>mémoire</b> est le pic de RSS du processus mesuré, runtime compris. Ces deux-là sont publiés sans classement (${sec('9.3')}). Sous chaque tableau, le <b>démarrage</b> de chaque langage : un programme vide, qui ne fait que sortir, compilé et mesuré comme les autres avec les threads du tableau. C'est la part fixe de chaque temps (runtime, chargement, JIT, sortie) ; un repère, jamais classé.
+<p>La <b>mémoire × temps</b> est le classement principal : le produit du temps réel et de la mémoire de chaque manche, en Mio·s, c'est-à-dire la mémoire occupée pendant le temps où elle l'est. Un programme rapide mais gourmand, ou économe mais lent, paie les deux : deux fois moins de mémoire pour deux fois plus de temps donne autant. Le <b>temps réel</b>, celui d'un nouveau processus de bout en bout, démarrage du runtime et JIT compris, est classé aussi, avec son propre score, jamais mélangé avec celui de la mémoire × temps. Le <b>temps CPU</b> (tous les threads) montre le coût du parallélisme ; la <b>mémoire</b> est le pic de RSS du processus mesuré, runtime compris. Ces deux-là sont publiés sans classement (${sec('9.3')}) ; la mémoire parce que les programmes sont optimisés pour la vitesse, pas pour la mémoire. Le bouton <b>Programme vide</b>, lui aussi sans classement, donne pour chaque tableau le démarrage de chaque langage : un programme qui ne fait que sortir, compilé et mesuré comme les autres avec les threads du tableau, dans les quatre mesures. C'est la part fixe de chaque mesure (runtime, chargement, JIT, sortie) ; un repère, jamais classé.
 Ne sont pas mesurés : le régime établi, l'exécution à froid, la montée en charge, l'énergie, la taille des binaires et le temps de compilation (${sec('9.4')}).</p>
 <h3>Machine de ces résultats</h3>
 ${machineTable()}
 <h2>Classement et score</h2>
-<p>Le classement se fait par tableau, jamais entre tableaux ni entre catégories (${sec('10')}). Il porte d'abord sur le coût, puis, à part, sur le temps réel : les règles ci-dessous parlent de temps, elles s'appliquent de la même façon au coût.</p>
+<p>Le classement se fait par tableau, jamais entre tableaux ni entre catégories (${sec('10')}). Il porte d'abord sur la mémoire × temps, puis, à part, sur le temps réel : les règles ci-dessous parlent de temps, elles s'appliquent de la même façon à la mémoire × temps.</p>
 <ol>
 <li><b>Temps d'un programme</b> : la médiane de ses manches, avec son intervalle de confiance à 95 % lu sur les rangs des manches, et la distribution de ses temps dans le détail de la ligne. La médiane plutôt que le minimum : un ramasse-miettes ou des threads donnent plusieurs modes, où le minimum n'est qu'une exécution chanceuse.</li>
 <li><b>Case</b> : le programme du langage dans le tableau ; en écosystème, quand l'échelle garde plusieurs bibliothèques, la moyenne géométrique de leurs temps, détaillée au survol de la case. Elle n'existe que si chacun de ses programmes est classé.</li>
@@ -563,6 +569,8 @@ ${refs}
 }
 
 function render() {
+  // The program that does nothing has its own view, for the tables that have its results.
+  if (state.met === 'startup') { if (D.startup && D.startup[state.tbl]) return renderStartup(); state.met = 'cost'; }
   const rows = D.tables[state.tbl], m = METRIC[state.met];
   const ranked = rows.map(r => rank(r, state.met));
   const langs = LANGS.filter(([l]) => ranked.some(c => c[l]));
@@ -574,24 +582,26 @@ function render() {
   const fmtG = (x, d = 2) => '×' + x.g.toFixed(d).replace('.', ',');
   const fmtCI = (ci, d = 2) => ci ? ` (IC 95 % ×${ci[0].toFixed(d).replace('.', ',')} – ×${ci[1].toFixed(d).replace('.', ',')})` : '';
   const label = TBL_NAME[state.tbl];
-  const metWord = state.met === 'wall' ? 'temps' : state.met === 'cpu' ? 'temps CPU' : state.met === 'cost' ? 'coût' : 'mémoire';
+  const metWord = state.met === 'wall' ? 'temps' : state.met === 'cpu' ? 'temps CPU' : state.met === 'cost' ? 'mémoire × temps' : 'mémoire';
   const top = scored.filter(x => x.rank === 1);
   // Title: the table, always the same shape. Below it, the verdict, each leader next to its own
   // score, so that tied languages never read as a list of names then a list of numbers.
   document.getElementById('title').textContent = rows.length ? label[0].toUpperCase() + label.slice(1) : `Aucun résultat, tableau ${label}`;
-  // Tooltip of "Le moins coûteux": what the cost is and what the score next to it says (SPEC §9.3).
-  const COST_TIP = 'Le moins coûteux\nLe coût d\'un programme est son temps réel multiplié par sa mémoire, à chaque manche : la mémoire occupée pendant le temps où elle l\'est, en Mio·s (médiane des manches). Un programme rapide mais gourmand, ou économe mais lent, paie les deux : deux fois moins de mémoire pour deux fois plus de temps coûte autant.\n\nLe score (×0,92 par exemple) est la moyenne géométrique, sur les benchmarks du tableau, du coût du langage divisé par celui du programme Rust de référence : sous ×1, moins coûteux que Rust. Le détail temps × mémoire est au survol du score de chaque langage.\n\nC\'est le classement principal (SPEC §9.3) ; le temps réel a son propre classement, bouton Temps réel.';
+  // Tooltip of "Le plus économe": what the cost is and what the score next to it says (SPEC §9.3).
+  const COST_TIP = 'Le plus économe\nLa mémoire × temps d\'un programme est son temps réel multiplié par sa mémoire, à chaque manche : la mémoire occupée pendant le temps où elle l\'est, en Mio·s (médiane des manches). Un programme rapide mais gourmand, ou économe mais lent, paie les deux : deux fois moins de mémoire pour deux fois plus de temps donne autant.\n\nLe score (×0,92 par exemple) est la moyenne géométrique, sur les benchmarks du tableau, de la mémoire × temps du langage divisée par celle du programme Rust de référence : sous ×1, plus économe que Rust. Le détail temps × mémoire est au survol du score de chaque langage.\n\nC\'est le classement principal (SPEC §9.3) ; le temps réel a son propre classement, bouton Temps réel.';
   const lead = x => `<b>${esc(x.name)}</b> <span class="g">${fmtG(x)}</span>`;
   document.getElementById('win').innerHTML = !rows.length ? ''
     : !RANKED(state.met) ? `${state.met === 'cpu' ? 'Temps CPU' : 'Mémoire'} : publié, non classé`
     : !sc.m ? 'Pas de score pour ce tableau'
-    : scored.length ? (state.met === 'cost' ? `<span class="tip" title="${esc(COST_TIP)}">${top.length > 1 ? 'Les moins coûteux' : 'Le moins coûteux'}</span>${top.length > 1 ? ', à égalité' : ''} : ` : top.length > 1 ? 'Les plus rapides, à égalité : ' : 'Le plus rapide : ') + top.map(lead).join('<span class="sep">·</span>')
+    : scored.length ? (state.met === 'cost' ? `<span class="tip" title="${esc(COST_TIP)}">${top.length > 1 ? 'Les plus économes' : 'Le plus économe'}</span>${top.length > 1 ? ', à égalité' : ''} : ` : top.length > 1 ? 'Les plus rapides, à égalité : ' : 'Le plus rapide : ') + top.map(lead).join('<span class="sep">·</span>')
     : `Aucun langage n'a les ${sc.m} benchmarks du tableau : pas de classement`;
   document.getElementById('gridh').textContent = m.h;
+  // A measure published without a ranking (CPU time, memory): a neutral grid, and why in place of the score.
+  document.getElementById('t').classList.toggle('unranked', !RANKED(state.met));
   // Short, on one line whatever the width: the category and the reference are in the tooltip.
   document.getElementById('podh').innerHTML = RANKED(state.met)
-    ? `<span class="tip" title="${esc(`Score par langage, ${CAT_NAME[catOf(state.tbl)]}, ${state.met === 'cost' ? 'coût' : 'temps réel'}\nMoyenne géométrique, sur les benchmarks du tableau, du ${state.met === 'cost' ? 'coût' : 'temps réel'} de chaque langage divisé par celui du programme Rust de référence : ×1 = autant que Rust, sous ×1 = mieux (SPEC §10).`)}">Score au ${state.met === 'cost' ? 'coût' : 'temps réel'} (×1 = Rust)</span>`
-    : 'Score par langage';
+    ? `<span class="tip" title="${esc(`Score par langage, ${CAT_NAME[catOf(state.tbl)]}, ${state.met === 'cost' ? 'mémoire × temps' : 'temps réel'}\nMoyenne géométrique, sur les benchmarks du tableau, ${state.met === 'cost' ? 'de la mémoire × temps de chaque langage divisée par celle' : 'du temps réel de chaque langage divisé par celui'} du programme Rust de référence : ×1 = autant que Rust, sous ×1 = mieux (SPEC §10).`)}">Score ${state.met === 'cost' ? 'en mémoire × temps' : 'au temps réel'} (×1 = Rust)</span>`
+    : 'Non classé';
   renderMethod();
   // Colors of the complete scores as in the grid: their ranks with ties (§10.4), 1st, 2nd and 3rd,
   // and "last" for the last rank unless every score is tied. The partial scores have no place: grey.
@@ -618,7 +628,7 @@ function render() {
     return s && s.k ? `\nFace à Rust : temps réel ${fmtX(Math.exp(s.t / s.k))}, mémoire ${fmtX(Math.exp(s.m / s.k))} (moyennes géométriques sur ${s.k} benchmark${s.k > 1 ? 's' : ''})` : '';
   };
   const bar = (x, cls) => {
-    const tip = `${x.name} : ${fmtG(x, 3)}${fmtCI(x.ci, 3)}, moyenne géométrique sur ${x.k} benchmark${x.k > 1 ? 's' : ''} de son ${metWord} divisé par celui du programme Rust de référence` +
+    const tip = `${x.name} : ${fmtG(x, 3)}${fmtCI(x.ci, 3)}, moyenne géométrique sur ${x.k} benchmark${x.k > 1 ? 's' : ''} du rapport de son ${metWord} à celui du programme Rust de référence` +
       splitLine(x) +
       rankLines(x) +
       (x.slow ? `\nDont ${x.slow} au-delà de MAX_TIME, compté${x.slow > 1 ? 's' : ''} MAX_TIME (environ 30 fois la référence) : score minimal (≥).` : '') +
@@ -626,7 +636,7 @@ function render() {
     return `<div class="r" title="${esc(tip)}"><span>${esc(x.name)}</span><div class="bar"><i class="${cls}" style="width:${(100 * bestG / x.g).toFixed(2)}%"></i></div><span class="n">${x.slow ? '≥ ' : ''}${fmtG(x)}</span></div>`;
   };
   document.getElementById('pod').innerHTML = !RANKED(state.met)
-    ? `<p class="pp">Seuls le temps réel et le coût (temps × mémoire) sont classés et font un score (SPEC §9.3, §10). Le temps CPU montre le coût du parallélisme ; la mémoire seule est publiée à côté, sans classement : elle compte dans le coût, pondérée par le temps pendant lequel elle est occupée.</p>`
+    ? `<p class="nrt">${state.met === 'cpu' ? 'Le temps CPU montre le coût du parallélisme' : 'La mémoire n\'est pas classée : les programmes sont optimisés pour la vitesse, pas pour la mémoire'} ; valeurs publiées pour information, sans rang ni score (SPEC §9.3).</p>`
     : (!sc.m && rows.length ? `<p class="pp">${esc(unscored(rows[0], ranked[0], state.tbl))}</p>` : '') +
     scored.map(x => bar(x, x.rank === 1 ? 'c1' : x.rank === lastRank ? 'cl' : x.rank === 2 ? 'c2' : x.rank === 3 ? 'c3' : 'c0')).join('') +
     (partial.length ? `<p class="pp" title="SPEC §10.8 : un langage absent d'au moins un benchmark a un score partiel, classé à part.">Scores partiels, classés à part : il manque au moins un benchmark</p>` + partial.map(x => bar(x, 'c0')).join('') : '');
@@ -671,7 +681,7 @@ function render() {
       const placed = p => {
         const x = wall[p.lang];
         if (!x || !x.rank || !x.progs.includes(p)) return ['', ''];
-        return [`classé, ${placeName(x)}`, `Classé au coût dans la ligne` + rankLines(x) +
+        return [`classé, ${placeName(x)}`, `Classé en mémoire × temps dans la ligne` + rankLines(x) +
           (x.progs.length > 1 ? `\nRang de la case ${langName(p.lang)}, moyenne géométrique de ses ${x.progs.length} bibliothèques (SPEC §6.2)` : '')];
       };
       const status = p => p.excluded ? [`écarté du classement : ${p.excluded}`, p.excluded, true]
@@ -680,7 +690,7 @@ function render() {
         : p.opt ? (([t, tip]) => [[t, p.opt.startsWith('Conforme') ? 'conforme au §5.4' : p.opt.startsWith('Copie') ? 'copie justifiée (§5.4)' : 'sans témoin (§5.4)'].filter(Boolean).join(' ; '), [tip, p.opt].filter(Boolean).join('\n\n')])(placed(p))
         : placed(p);
       const stCell = ([text, tip]) => `<td class="st"${tip && tip !== text ? ` title="${esc(tip)}"` : ''}>${esc(text)}</td>`;
-      det = `<tr class="det"><td colspan="${langs.length + 1}"><table><thead><tr><th>Programme</th><th title="Temps réel × mémoire de chaque manche, médiane : le classement principal (SPEC §9.3)">Coût</th><th title="Médiane des manches">Temps réel</th><th title="Intervalle de confiance à 95 % de la médiane, lu sur les rangs des manches (SPEC §10.1)">IC 95 %</th><th class="st" title="Les temps de chaque manche, de gauche (plus rapide) à droite : deux modes ne se voient pas dans un intervalle (SPEC §10.1)">Distribution</th><th>Temps CPU</th><th>Mémoire</th><th title="Part du temps CPU passée dans des bibliothèques écrites dans un autre langage (perf, make foreign) ; au-delà de ${FOREIGN_MAX} %, hors classement">Libs ext.</th><th>Exécutions</th><th></th><th class="st">Statut</th></tr></thead><tbody>${
+      det = `<tr class="det"><td colspan="${langs.length + 1}"><table><thead><tr><th>Programme</th><th title="Temps réel × mémoire de chaque manche, médiane : le classement principal (SPEC §9.3)">Mémoire × temps</th><th title="Médiane des manches">Temps réel</th><th title="Intervalle de confiance à 95 % de la médiane, lu sur les rangs des manches (SPEC §10.1)">IC 95 %</th><th class="st" title="Les temps de chaque manche, de gauche (plus rapide) à droite : deux modes ne se voient pas dans un intervalle (SPEC §10.1)">Distribution</th><th>Temps CPU</th><th>Mémoire</th><th title="Part du temps CPU passée dans des bibliothèques écrites dans un autre langage (perf, make foreign) ; au-delà de ${FOREIGN_MAX} %, hors classement">Libs ext.</th><th>Exécutions</th><th></th><th class="st">Statut</th></tr></thead><tbody>${
         ps.map(p => { const st = status(p); return `<tr${st[2] ? ' class="excl"' : ''}><td>${progName(p)}${p.note ? ` <span class="tip" title="${esc(noteText(p.note))}">†</span>` : ''}</td><td>${Number.isFinite(p.cost) ? fmtCost(p.cost) + ' Mio·s' : '–'}</td><td>${p.wall.toFixed(3)} s</td><td>${(ci => ci ? `${ci[0].toFixed(3)} – ${ci[1].toFixed(3)}` : `<span class="tip" title="${esc(noCI(p.w))}">–</span>`)(medianCI(p.w))}</td><td class="st">${strip(p.w, r)}</td><td>${p.cpu.toFixed(3)} s</td><td>${p.mem.toFixed(1)} Mio</td><td${p.foreign ? ` title="${esc(foreignTip(p.foreign))}"` : ''}>${p.foreign ? p.foreign.pct.toFixed(1) + ' %' : '–'}</td><td>${p.runs - p.failed}/${p.runs}</td><td>${srcLink(p)}</td>${stCell(st)}</tr>`; }).join('')
       }${r.slow.map(s => `<tr class="excl"><td>${esc(s.name)}</td><td>—</td><td>—</td><td></td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>${srcLink(s)}</td>${stCell([s.failed ? `échec (${failText(s.failed)}) : non mesuré, absent du score de son langage` : `plus de ${rowMax(r)} s : non mesuré, compté ${rowMax(r)} s`, ''])}</tr>`).join('')}</tbody></table></td></tr>`;
     }
@@ -695,8 +705,14 @@ function render() {
       rowHtml.filter((h, i) => off[i]).join('')
     : '');
   document.getElementById('t').innerHTML = head + '<tbody>' + body + '</tbody>';
-  document.getElementById('startup').innerHTML = startupLine(state.tbl, state.met);
-  for (const g of ['tbl', 'met']) for (const b of document.querySelectorAll(`#${g} button`)) b.setAttribute('aria-pressed', b.dataset.v === state[g]);
+  document.getElementById('t').classList.remove('startup');
+  controls();
+}
+
+// The state of the buttons and the saved choice, after every render.
+function controls() {
+  document.querySelector('#met2 [data-v="startup"]').hidden = !(D.startup && D.startup[state.tbl]);
+  for (const g of ['tbl', 'met', 'met2']) for (const b of document.querySelectorAll(`#${g} button`)) b.setAttribute('aria-pressed', b.dataset.v === state[g === 'met2' ? 'met' : g]);
   // The tables of the category shown; the category switch only when there are écosystème results.
   const cat = catOf(state.tbl);
   for (const b of document.querySelectorAll('#cat button')) b.setAttribute('aria-pressed', b.dataset.v === cat);
@@ -705,19 +721,29 @@ function render() {
   try { localStorage.setItem('bench-report', JSON.stringify({tbl: state.tbl, met: state.met})); } catch (e) {}
 }
 
-// The start-up of each language under the table (SPEC §9.3): the median of the programs that do
-// nothing (algos/startup), measured like the others with the threads of the table, in the metric
-// shown. A landmark, never ranked: how much of a time is the runtime starting and exiting.
-function startupLine(tbl, met) {
-  const r = D.startup && D.startup[tbl];
-  if (!r) return '';
-  const fmt = v => met === 'mem' ? `${v.toFixed(1).replace('.', ',')} Mio` : met === 'cost' ? `${fmtCost(v).replace('.', ',')} Mio·s` : `${(1000 * v).toFixed(v < 0.01 ? 1 : 0).replace('.', ',')} ms`;
-  const items = r.programs.filter(p => !p.failed && runsOf(p, met) && runsOf(p, met).length)
-    .map(p => ({lang: p.lang, v: median(runsOf(p, met))})).sort((a, b) => a.v - b.v);
-  if (!items.length) return '';
-  const what = met === 'mem' ? 'mémoire d\'un programme vide' : met === 'cost' ? 'coût d\'un programme vide' : met === 'cpu' ? 'temps CPU d\'un programme vide' : 'démarrage (programme vide)';
-  const tip = `Programme vide\nUn programme qui ne fait rien et sort, écrit dans chaque langage, compilé et mesuré comme les autres, avec les threads de ce tableau : médiane de ${r.rounds || items.length} manches.\n\nC'est la part fixe de chaque temps : démarrage du runtime, chargement, JIT et sortie. Un repère, jamais classé (SPEC §9.3).`;
-  return `<span class="lab"><span class="tip" title="${esc(tip)}">${capital(what)}</span> :</span>` + items.map(x => `<span class="it">${esc(langName(x.lang))} <b>${fmt(x.v).replace(' ', '&nbsp;')}</b></span>`).join('');
+// The view of the programs that do nothing (algos/startup, SPEC §9.3), under "Sans classement":
+// one line per language, the median of its runs in every measure, measured like the others with
+// the threads of the table. A landmark, never ranked: the fixed part of every measure (runtime
+// starting, loading, JIT, exiting).
+function renderStartup() {
+  const r = D.startup[state.tbl], label = TBL_NAME[state.tbl];
+  const fmt = {wall: v => `${(1000 * v).toFixed(v < 0.01 ? 1 : 0)} ms`, cpu: v => `${(1000 * v).toFixed(v < 0.01 ? 1 : 0)} ms`,
+               mem: v => `${v.toFixed(1)} Mio`, cost: v => `${fmtCost(v)} Mio·s`};
+  const val = (p, met) => { const v = runsOf(p, met); return v && v.length ? median(v) : NaN; };
+  const progs = r.programs.filter(p => !p.failed).sort((a, b) => (val(a, 'wall') || Infinity) - (val(b, 'wall') || Infinity));
+  const cell = (p, met) => { const v = val(p, met); return Number.isFinite(v) ? fmt[met](v).replace('.', ',').replace(' ', '&nbsp;') : '<span class="dash">–</span>'; };
+  document.getElementById('title').textContent = label[0].toUpperCase() + label.slice(1);
+  document.getElementById('win').innerHTML = 'Programme vide : un repère, non classé';
+  document.getElementById('gridh').textContent = METRIC.startup.h;
+  document.getElementById('podh').textContent = 'Non classé';
+  document.getElementById('pod').innerHTML = `<p class="nrt">Le programme vide, qui ne fait que sortir, montre la part fixe de chaque mesure (démarrage du runtime, chargement, JIT, sortie) ; valeurs publiées pour information, sans rang ni score (SPEC §9.3).</p>`;
+  renderMethod();
+  const t = document.getElementById('t');
+  t.classList.add('unranked', 'startup');
+  t.innerHTML = `<thead><tr><th>Langage</th><th>Temps réel</th><th>Temps CPU</th><th>Mémoire</th><th>Mémoire × temps</th></tr></thead><tbody>` +
+    (progs.length ? progs.map(p => `<tr><td><b>${esc(langName(p.lang))}</b></td>${['wall', 'cpu', 'mem', 'cost'].map(m => `<td>${cell(p, m)}</td>`).join('')}</tr>`).join('')
+      : `<tr><td colspan="5" class="dash">Aucun programme vide mesuré pour ce tableau.</td></tr>`) + '</tbody>';
+  controls();
 }
 
 function facts() {
@@ -805,8 +831,8 @@ pick.addEventListener('change', () => {
   render();
 });
 facts();
-for (const g of ['tbl', 'met']) document.getElementById(g).addEventListener('click', e => {
-  const b = e.target.closest('button'); if (b) { state[g] = b.dataset.v; render(); }
+for (const g of ['tbl', 'met', 'met2']) document.getElementById(g).addEventListener('click', e => {
+  const b = e.target.closest('button'); if (b) { state[g === 'met2' ? 'met' : g] = b.dataset.v; render(); }
 });
 document.getElementById('cat').addEventListener('click', e => {
   const b = e.target.closest('button'); if (b) { state.tbl = CATS[b.dataset.v].find(k => D.tables[k]) || state.tbl; render(); }

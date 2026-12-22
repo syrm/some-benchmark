@@ -487,11 +487,11 @@ Pour chaque tableau de chaque algorithme :
 
 | Grandeur | Définition |
 |---|---|
-| Temps réel | Durée de bout en bout d'un **nouveau processus** : démarrage du runtime, chargement, JIT, travail, écriture de la sortie, sortie du processus. Classé avec son propre score (médiane des manches, §10), après le coût. |
+| Temps réel | Durée de bout en bout d'un **nouveau processus** : démarrage du runtime, chargement, JIT, travail, écriture de la sortie, sortie du processus. Classé avec son propre score (médiane des manches, §10), après la mémoire × temps. |
 | Temps CPU | Temps utilisateur et système de tous les threads. Il n'est pas le temps écoulé : il montre le coût du parallélisme. |
-| Mémoire | Pic de RSS du processus mesuré (`ru_maxrss` du processus attendu), pas d'un arbre de processus, runtime compris. Publiée seule sans classement : un ramasse-miettes échange de la mémoire contre du temps, et la mémoire ne compte que pondérée par le temps (le coût). |
-| Coût | Temps réel × mémoire de chaque manche, en Mio·s, les deux pris dans la même exécution ; la médiane des manches. C'est la mémoire occupée pendant le temps où elle l'est, ce que facture un hébergement à la durée : deux fois moins de mémoire pour deux fois plus de temps coûte autant. C'est le **classement principal** : classé et noté comme le temps (§10), avec son propre score, jamais mélangé au score du temps. |
-| Démarrage | Le temps d'un programme vide de chaque langage, compilé et mesuré comme les autres, publié en repère sous chaque tableau, non classé. |
+| Mémoire | Pic de RSS du processus mesuré (`ru_maxrss` du processus attendu), pas d'un arbre de processus, runtime compris. Publiée seule sans classement : les programmes sont optimisés pour la vitesse, pas pour la mémoire ; de plus, un ramasse-miettes échange de la mémoire contre du temps, et la mémoire ne compte que pondérée par le temps (la mémoire × temps). |
+| Mémoire × temps | Temps réel × mémoire de chaque manche, en Mio·s, les deux pris dans la même exécution ; la médiane des manches. C'est la mémoire occupée pendant le temps où elle l'est, ce que facture un hébergement à la durée : deux fois moins de mémoire pour deux fois plus de temps donne autant. C'est le **classement principal** : classé et noté comme le temps (§10), avec son propre score, jamais mélangé au score du temps. |
+| Programme vide | Un programme qui ne fait que sortir, dans chaque langage, compilé et mesuré comme les autres avec les threads du tableau : la part fixe de chaque mesure (démarrage du runtime, chargement, JIT, sortie). Publié dans chaque mesure, sans classement. |
 | Part des bibliothèques étrangères | Part du temps CPU passée dans des bibliothèques écrites dans un autre langage que le programme (`make foreign`, avec `perf`). L'allocateur de la libc et le runtime du langage n'en font pas partie. |
 
 ### 9.4 Ce qui n'est pas mesuré
@@ -506,8 +506,8 @@ Pour chaque tableau de chaque algorithme :
 ## 10. Classement et score
 
 Le classement se fait **par tableau**, jamais entre tableaux ni entre catégories. Il porte d'abord
-sur le coût (§9.3), le classement principal, puis, à part, sur le temps réel : partout où cette
-section dit « temps », le classement du coût lit « coût ».
+sur la mémoire × temps (§9.3), le classement principal, puis, à part, sur le temps réel : partout
+où cette section dit « temps », le classement de la mémoire × temps lit « mémoire × temps ».
 
 1. **Temps d'un programme** : la médiane de ses N manches, publiée avec son intervalle de confiance
    à 95 %. La médiane plutôt que le minimum : le ramasse-miettes et les threads donnent des
@@ -538,7 +538,7 @@ section dit « temps », le classement du coût lit « coût ».
    leur rapport.
 7. **Programme écarté pour le temps** : au-delà de `MAX_TIME`, il compte pour `MAX_TIME`, soit un
    ratio de 30 (§9.1), et le score devient un minimum (≥). Sa mémoire n'est pas mesurée : dans le
-   score du coût, la cellule est absente (point 8).
+   score de la mémoire × temps, la cellule est absente (point 8).
 8. **Cellule absente** : aucun programme du langage n'est conforme, vérifié et classé (non écrit,
    non vérifié faute de toolchain, en échec, sortie fausse, hors classement, langage absent par
    l'échelle du §6.2). Le score est alors partiel et classé à part : une moyenne
