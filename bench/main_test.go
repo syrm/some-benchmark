@@ -185,24 +185,24 @@ func TestBench(t *testing.T) {
 	for _, l := range []string{"rust", "c", "go"} {
 		write(t, bin+"/"+l+".run", "echo\n")
 	}
-	t.Setenv("BENCH_RUNS", "4")
+	t.Setenv("BENCH_RUNS", "5")
 	if c := code("bench", "demo"); c != 2 {
-		t.Errorf("BENCH_RUNS under 5: %d, want 2", c)
+		t.Errorf("BENCH_RUNS under 6: %d, want 2", c)
 	}
 	t.Setenv("BENCH_RUNS", "")
 	t.Setenv("BENCH_SEED", "7")
 	if c := code("bench", "demo"); c != 0 {
 		t.Fatalf("bench: %d", c)
 	}
-	// 5 counted rounds after a warmup one, every program once per round, in an order drawn at random.
+	// 6 counted rounds after a warmup one, every program once per round, in an order drawn at random.
 	b := readBench(t, res+"/results-multi.json")
-	if b.Metadata.Tool != "bench" || b.Metadata.Seed != 7 || b.Metadata.Rounds != 5 || b.Metadata.Warmup != 1 || len(b.Results) != 2 {
+	if b.Metadata.Tool != "bench" || b.Metadata.Seed != 7 || b.Metadata.Rounds != 6 || b.Metadata.Warmup != 1 || len(b.Results) != 2 {
 		t.Fatalf("metadata: %+v, %d programs", b.Metadata, len(b.Results))
 	}
 	firsts, pads := map[string]int{}, map[int]bool{}
 	for _, r := range b.Results {
-		if len(r.Measurements) != 5 {
-			t.Errorf("%s: %d runs, want 5", r.Name, len(r.Measurements))
+		if len(r.Measurements) != 6 {
+			t.Errorf("%s: %d runs, want 6", r.Name, len(r.Measurements))
 		}
 		for i, m := range r.Measurements {
 			if m.Round != i || m.Wall.Value <= 0 || m.Mem.Value <= 0 || m.Pad < 0 || m.Pad > maxPad {
@@ -222,7 +222,7 @@ func TestBench(t *testing.T) {
 			t.Errorf("results-%s not written", f)
 		}
 	}
-	if !strings.Contains(read(t, res+"/results-multi.md"), "5 manches (+1 d'échauffement)") {
+	if !strings.Contains(read(t, res+"/results-multi.md"), "6 manches (+1 d'échauffement)") {
 		t.Errorf("markdown:\n%s", read(t, res+"/results-multi.md"))
 	}
 	if read(t, res+"/results-multi.size") != "args: 100\n" || read(t, res+"/results-single.size") != "args: 10\n" ||

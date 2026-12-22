@@ -11,7 +11,7 @@
 #                                   and build the nix-shell environment (ALL=1: every toolchain)
 #   make verify [ALGO=fasta]        run each program once on every benchmark size and compare its
 #                                   output with ALGO/expected-sha256.txt (bench does it too)
-#   make bench ALGO=fasta           measure all implementations (SPEC §9.1: 5 rounds in random order), in up to five tables: the
+#   make bench ALGO=fasta           measure all implementations (SPEC §9.1: 6 rounds in random order), in up to five tables: the
 #                                   programs of ALGO/multi/, those of ALGO/single/ on a smaller
 #                                   size, those of ALGO/opt/, then ALGO/eco-multi/ on the multi
 #                                   size and ALGO/eco-single/ on the single one (sizes in
@@ -23,8 +23,9 @@
 #   make bench-all                  the whole run: build in parallel (JOBS, default: all
 #                                   processors), quick check of every algorithm (args.txt), bench-all
 #                                   of every algorithm one after the other (progress [i/N]), then
-#                                   report; results/ is erased before the measurements, only what
-#                                   changed is built and profiled again
+#                                   report; results/ is erased before the measurements (but the
+#                                   profiles foreign.json, foreign-fp.json), only what changed is
+#                                   built and profiled again
 #   make bench-all FORCE=1          same, everything built and profiled again
 #   make bench-all SMOKE=1          the fastest bench: one round, each program run once, without
 #                                   warmup; same results and report.html, a trend of the
@@ -47,7 +48,7 @@
 #   make clean                      remove the algos/*/bin/ directories and bench/bin/ (not results/)
 #
 # Options: LANGS (languages: tenor c rust zig nim go java csharp), FILTER (regex on
-# labels, e.g. '^(tenor|rust-7)$'), BENCH_RUNS (rounds, at least 5), BENCH_SEED (seed of the random order), JAVA_OPTS, TABLE
+# labels, e.g. '^(tenor|rust-7)$'), BENCH_RUNS (rounds, at least 6), BENCH_SEED (seed of the random order), JAVA_OPTS, TABLE
 # (multi, single, opt, eco-multi or eco-single), ARGS_SINGLE, ARGS_OPT (size of the optimized table), MAX_TIME (seconds), CALIBRATE_MS (calibrate target, default 1000),
 
 SHELL := $(shell command -v bash)
@@ -104,7 +105,10 @@ bench-all: $(BENCH)
 	@n=$(words $(ALGOS)); i=0; failed=; for a in $(ALGOS); do i=$$((i+1)); \
 		echo "== [$$i/$$n] check $$a $$(date +%T)"; $(BENCH) check-quick $$a || failed="$$failed $$a"; done; \
 		if [ -n "$$failed" ]; then echo "check failed:$$failed (their programs are left out of the bench)"; fi
-	@echo "== results/ erased: the run measures every table again"; rm -rf results
+	@echo "== results/ erased (but the profiles of make foreign): the run measures every table again"; \
+		for d in results/*/; do [ -d "$$d" ] || continue; a=$$(basename "$$d"); \
+			case " $(ALGOS) " in *" $$a "*) find "$$d" -mindepth 1 -maxdepth 1 ! -name foreign.json ! -name foreign-fp.json -exec rm -rf {} +;; \
+			*) rm -rf "$$d";; esac; done
 	@n=$(words $(ALGOS)); i=0; for a in $(ALGOS); do i=$$((i+1)); \
 		echo "== [$$i/$$n] bench-all $$a $$(date +%T)"; \
 		$(MAKE) --no-print-directory bench-all ALGO=$$a || echo "bench-all $$a failed"; done

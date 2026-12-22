@@ -1,9 +1,9 @@
-5 manches (+1 d'échauffement), ordre tiré au hasard à chaque manche (graine 6509286171595013120).
+6 manches (+1 d'échauffement), ordre tiré au hasard à chaque manche (graine 4449885202052140102).
 
 | Programme | Temps réel, médiane (s) | IC 95 % (s) | Min (s) | Max (s) | Temps CPU, médiane (s) | Mémoire, médiane (Mio) |
 |:---|---:|---:|---:|---:|---:|---:|
-| `tenor-eco` | 1.023 | – | 1.007 | 1.056 | 1.018 | 5.3 |
-| `rust-eco` | 1.857 | – | 1.855 | 1.858 | 1.850 | 3.9 |
-| `go-eco` | 2.356 | – | 2.347 | 2.385 | 2.346 | 3.3 |
-| `java-eco` | 4.830 | – | 4.730 | 4.988 | 4.800 | 69.6 |
-| `csharp-eco` | 5.495 | – | 5.348 | 5.699 | 5.474 | 34.5 |
+| `tenor-eco` | 1.018 | 1.013 – 1.068 | 1.013 | 1.068 | 1.013 | 5.4 |
+| `rust-eco` | 1.858 | 1.854 – 1.862 | 1.854 | 1.862 | 1.851 | 4.0 |
+| `go-eco` | 2.353 | 2.350 – 2.362 | 2.350 | 2.362 | 2.343 | 3.3 |
+| `java-eco` | 4.805 | 4.747 – 4.878 | 4.747 | 4.878 | 4.777 | 69.6 |
+| `csharp-eco` | 6.052 | 5.335 – 6.657 | 5.335 | 6.657 | 6.029 | 34.6 |

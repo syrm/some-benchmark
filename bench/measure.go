@@ -239,11 +239,27 @@ func (s *session) resultsBase(table string) string {
 }
 
 // clearResults erases the previous results of the algorithm before it is measured: all of them
-// (every table, every CPU budget, and the profiles of make foreign), or with TABLE those of that
-// table only (multi also takes "all"). Results of a table since removed cannot linger.
+// (every table, every CPU budget), or with TABLE those of that table only (multi also takes
+// "all"). Results of a table since removed cannot linger. The profiles of make foreign stay
+// (foreignFiles): each one is checked against its fingerprint and made again only when out of date.
 func (s *session) clearResults() error {
 	if s.table == "" {
-		return os.RemoveAll(s.algo.Results)
+		entries, err := os.ReadDir(s.algo.Results)
+		if err != nil {
+			if os.IsNotExist(err) {
+				return nil
+			}
+			return err
+		}
+		for _, e := range entries {
+			if slices.Contains(foreignFiles, e.Name()) {
+				continue
+			}
+			if err := os.RemoveAll(filepath.Join(s.algo.Results, e.Name())); err != nil {
+				return err
+			}
+		}
+		return nil
 	}
 	patterns := []string{"results-" + s.table + ".*", "results-" + s.table + "-cpu*"}
 	if s.table == "multi" {

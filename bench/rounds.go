@@ -28,8 +28,9 @@ import (
 // maxPad is the largest padding of the environment, in bytes.
 const maxPad = 4096
 
-// minRounds is the number of rounds of SPEC §9.1 (at least 10, 5 for the moment); BENCH_RUNS may ask for more.
-const minRounds = 5
+// minRounds is the number of rounds of SPEC §9.1 (at least 10, 6 for the moment: the fewest with a
+// 95 % interval of the median, 96.9 % from the fastest to the slowest); BENCH_RUNS may ask for more.
+const minRounds = 6
 
 // measurement is the result of the rounds of a table: the runs of each program left in it, round
 // by round (every program has one run per round), and the programs it left out.

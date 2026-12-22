@@ -523,7 +523,7 @@ Le tableau des tâches légères ne compte que threadring et virtualthreads, où
 <p>Pour chaque tableau (${sec('9.1')}) :</p>
 <ol>
 <li><b>Essai</b> : chaque programme est lancé une fois. Il est écarté s'il échoue, si sa sortie diffère de la référence ou s'il dépasse MAX_TIME, 30 fois le temps d'essai du programme de référence${D.maxTime ? ` (jusqu'à ${String(D.maxTime).replace('.', ',')} s ici)` : ''}. threadring et virtualthreads sont aussi lancés à n/2 et écartés si ce temps dépasse les trois quarts du temps à n.</li>
-<li><b>Manches</b> : une manche d'échauffement non comptée, puis ${N ? N : 'au moins 30'} manches${N && N < 30 ? ' (bench rapide, SMOKE)' : ''}. Une manche lance une fois chaque programme admis, dans un ordre tiré au hasard : une dérive de la machine se répartit sur tous. Chaque exécution est un nouveau processus, sa sortie écrite en mémoire (tmpfs) et vérifiée par son SHA-256, hors du temps mesuré : une seule sortie fausse écarte le programme.</li>
+<li><b>Manches</b> : une manche d'échauffement non comptée, puis ${N ? N : 'au moins 6'} manche${N === 1 ? ' (bench rapide, SMOKE)' : 's'}. Une manche lance une fois chaque programme admis, dans un ordre tiré au hasard : une dérive de la machine se répartit sur tous. Chaque exécution est un nouveau processus, sa sortie écrite en mémoire (tmpfs) et vérifiée par son SHA-256, hors du temps mesuré : une seule sortie fausse écarte le programme.</li>
 <li><b>Disposition</b> : la taille de l'environnement change à chaque exécution (0 à 4 096 octets) et l'ASLR reste active, pour que la position de la pile et du code soit un bruit et non un biais.</li>
 <li><b>Archivage</b> : chaque temps brut, la graine du tirage, les versions et la machine sont commités avec les résultats.</li>
 </ol>

@@ -450,10 +450,9 @@ Pour chaque tableau de chaque algorithme :
    du 21 décembre 2026, une médiane sur 10 manches s'écarte de celle sur 30 de moins de 0,5 % pour
    neuf programmes sur dix, et aucun ordre entre deux programmes ne s'inverse au-delà du seuil
    d'égalité du §10 ; 30 manches coûtent trois fois plus pour un classement identique. **Pour le
-   moment, les runs se font à 5 manches** : aucun intervalle de rangs n'atteint alors 95 % (de la
-   plus rapide à la plus lente, il couvre 93,75 %), et le rapport ne publie pas l'intervalle du
-   temps d'un programme ; les ratios, les égalités et les scores gardent leur intervalle par
-   bootstrap (§10). Une manche
+   moment, les runs se font à 6 manches**, le moins qui donne un intervalle de rangs à 95 % : de
+   la plus rapide à la plus lente, il couvre 96,9 % (93,75 % à 5 manches, sous le seuil). Les
+   ratios, les égalités et les scores gardent leur intervalle par bootstrap (§10). Une manche
    lance une fois chaque programme admis, dans un ordre tiré au hasard à chaque manche : une dérive
    de la machine (température, fréquence) se répartit sur tous les programmes au lieu de pénaliser
    ceux mesurés en dernier. Chaque exécution est un nouveau processus, entrée standard redirigée

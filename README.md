@@ -184,7 +184,7 @@ make bench-native ALGO=fasta                 # seulement tenor, c, rust, zig, ni
 make bench ALGO=fasta LANGS='tenor rust'     # seulement ces langages
 make bench ALGO=fasta FILTER='^(tenor|rust-7)$'
 make bench ALGO=fasta ARGS=10000000          # autre taille
-make bench ALGO=fasta BENCH_RUNS=50         # plus de manches (5 au moins)
+make bench ALGO=fasta BENCH_RUNS=50         # plus de manches (6 au moins)
 ```
 
 **Seul ce qui a changé est recompilé.** Un programme n'est recompilé que si ses fichiers, la
@@ -192,7 +192,10 @@ version de sa toolchain ou les règles de compilation de `bench/` ont changé (e
 `ALGO/bin/LABEL.fp`). La mesure, elle, est toujours refaite : `make bench ALGO=x` efface d'abord les
 résultats de x (avec `TABLE=`, ceux de ce tableau seulement) et `make bench-all` tout `results/`,
 pour qu'aucun ancien résultat, d'un programme ou d'un tableau supprimé, ne reste dans le rapport.
-`make foreign` ne reprofile que les programmes changés (`foreign-fp.json`). `FORCE=1` recompile et
+`make foreign` ne reprofile que les programmes changés (`foreign-fp.json` : binaire, commande,
+charge, réglages, règles de classification ; pas MAX_TIME, qui varie à chaque bench) ; ces profils
+(`foreign.json`, `foreign-fp.json`) survivent à l'effacement des résultats par `make bench` et
+`make bench-all`, et ceux des programmes retirés de `algos/` en sont ôtés. `FORCE=1` recompile et
 reprofile tout. Dans `make bench-all`, la
 vérification des sorties se limite à `args.txt` (`bench check-quick`) : la mesure vérifie déjà
 chaque sortie aux tailles du bench, pendant l'essai.
@@ -201,7 +204,7 @@ Pour le bench le plus rapide possible, `make bench-all SMOKE=1` : une seule manc
 lancé une fois, sans échauffement. Tout le reste est identique (vérification des sorties,
 `foreign`, mêmes fichiers de résultats, `report.html`). Les temps donnent une tendance des
 rapidités et permettent de vérifier le rapport, mais une seule exécution est plus bruitée que les
-5 manches d'un bench normal.
+6 manches d'un bench normal.
 
 Chaque algorithme est mesuré dans ceux des **cinq tableaux** (voir « Les cinq tableaux ») dont il
 a des programmes, dans cet ordre :
@@ -226,7 +229,7 @@ sortie diffère de la référence ou qui dépassent `MAX_TIME` (10 s par défaut
 tableau et listés comme « left out ». threadring et virtualthreads sont aussi lancés à n/2, et
 écartés si ce temps dépasse les trois quarts du temps à n (leur sortie se calcule sans le travail).
 Ensuite viennent les manches (SPEC §9.1, `bench/rounds.go`) : une manche d'échauffement non comptée,
-puis `BENCH_RUNS` manches (5 par défaut, et au moins 5 ; la SPEC en demande 10). Une manche lance une fois chaque programme
+puis `BENCH_RUNS` manches (6 par défaut, et au moins 6 ; la SPEC en demande 10). Une manche lance une fois chaque programme
 admis, dans un ordre tiré au hasard à chaque manche. Chaque exécution est un nouveau processus, sa
 sortie écrite dans un fichier en tmpfs (`/dev/shm`) dont le SHA-256 est vérifié après coup, hors du
 temps mesuré : une seule sortie fausse, un échec ou un dépassement de `MAX_TIME` écarte le programme
@@ -273,7 +276,7 @@ Variables utiles :
 | `TABLE=multi`, `single`, `opt`, `eco-multi` ou `eco-single` | un seul des cinq tableaux |
 | `MAX_TIME` | limite en secondes du lancement d'essai (10 par défaut) |
 | `LANGS`, `FILTER` | langages, ou expression régulière sur les labels |
-| `BENCH_RUNS` | nombre de manches (5 par défaut, au moins 5) |
+| `BENCH_RUNS` | nombre de manches (6 par défaut, au moins 6) |
 | `BENCH_SEED` | graine du tirage de l'ordre et du remplissage de l'environnement (par défaut, une nouvelle, archivée) |
 | `JAVA_OPTS` | options de la JVM |
 

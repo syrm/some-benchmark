@@ -233,7 +233,7 @@ donne), si bien que les threads libres prennent le reste quand une tâche est lo
 | Benchmark | Features utilisées |
 |---|---|
 | binarytrees | blocs d'environ it / 8T arbres de chaque profondeur pris un par un, les plus profonds d'abord, l'arbre d'étirement parmi les tâches, l'arbre de longue durée fait d'abord par le thread principal : C, Nim, Tenor et Zig. Avec une région par arbre en Tenor, un `FixedBufferAllocator` par thread vidé après chaque arbre en Zig (l'`ArenaAllocator`, protégé par des atomiques, est environ 4 fois plus lent), un `obstack` par thread en C, `{.acyclic.}` sur le nœud en Nim (ORC ne cherche pas de cycle dans un arbre, -10 %). Copies du multi : Rust, Go et Java (pas d'arène standard ; blocs dynamiques de 0,98 à 1,07 × le multi, `sync.Pool` +64 % en Go) ; copie du single : C# (le ramasse-miettes par défaut arrête tous les threads) |
-| fannkuchredux | `256 × BENCH_CPU` blocs de permutations pris un par un : C#, Java, Tenor et Zig. Copies du multi : C, Rust, Go et Nim (les blocs dynamiques y font de 0,98 à 1,02 × le multi : chaque permutation coûte à peu près autant, le découpage statique est déjà équilibré) |
+| fannkuchredux | `256 × BENCH_CPU` blocs de permutations pris un par un : C#, Java et Zig (Java non conforme, voir « fannkuchredux après Tenor 2026.12.41 »). Copies du multi : C, Rust, Go, Nim et Tenor (les blocs dynamiques y font de 0,98 à 1,02 × le multi : chaque permutation coûte à peu près autant, le découpage statique est déjà équilibré) |
 | fasta | les séquences aléatoires par blocs de 16 384 lignes, en pipeline à trois étages simultanés : un thread tire le bloc k+1, le thread principal écrit le bloc k-1, et les threads libres choisissent les nucléotides du bloc k par séries de 256 lignes prises à un compteur atomique ; la répétition ALU reste sur le thread principal. En C#, `RandomNext()` est inliné sur demande (`AggressiveInlining`, -3 %). L'alphabet en tableau de structs n'est plus gardé nulle part. Une table indexée par l'état du générateur (139 968 entrées) remplacerait la recherche linéaire : elle change le travail, interdite pour tous (voir le critère) |
 | knucleotide | la table de la section single de son algorithme (annexe A) dans tous les langages. « Blocs » : les positions de chacune des 7 tâches (2 tables de fréquences, 5 motifs) coupées en `BENCH_CPU` blocs comptés chacun dans sa propre table, tous pris un par un dans une même file, les plus grands k d'abord ; le thread qui finit le dernier bloc d'une table additionne ses blocs et écrit ses lignes dans son propre tampon, affiché dans l'ordre : C, Rust, Zig, Java et Nim. En plus, k constant à la compilation dans la boucle de comptage (famille 2) : `always_inline` à un appel par k en C, générique sur k en Rust, `comptime` en Zig, paramètre `static` en Nim. Copies du multi : C#, Go et Tenor (les blocs : de 0,99 à 1,00 × le multi). « Une tâche par k » (chaque tâche comptant sa table entière) essayé en C : plus lent que le multi, la table k = 18 comptée sur un seul thread |
 | mandelbrot | `64 × BENCH_CPU` blocs de lignes pris un par un |
@@ -624,3 +624,55 @@ Rust (0,917) et C (0,952) gagnent avec le même découpage, leur parcours pèse 
 Paralléliser l’analyse elle-même demanderait une passe de plus sur le texte pour trouver le
 début des enregistrements : plus d’opérations, donc un autre travail (critère du §5.4). Décision du
 2026-12-21 : pas de pré-balayage, copies du single.
+
+### fannkuchredux après Tenor 2026.12.41 (2026-12-22)
+
+Run complet du 2026-12-21 (6 manches, `BENCH_CPU=3`), contrôle « Jamais plus lent » de la table
+opt. Deux opt de fannkuchredux ne passent pas.
+
+**tenor-opt : copie du multi.** Conforme avec tenorc 2026.12.40 (0,962 [0,956 ; 0,963] × tenor),
+il passe à 1,000 [0,997 ; 1,001] avec 2026.12.41 : le nouveau compilateur accélère le multi de 5 %
+(0,888 → 0,843 s) et l'opt de 1,4 % seulement (0,854 → 0,842 s). Les deux programmes ont le même
+cœur ; seuls les blocs dynamiques les distinguaient, et l'avantage qu'ils donnaient a disparu
+(le multi occupe déjà 99 % des 3 cœurs : 2,505 s de CPU pour 0,843 s). Essais (épinglés sur les
+CPU 1-3, 9 manches alternées, médianes) :
+
+| Variante | Médiane |
+|---|---|
+| tenor (multi) | 0,851 s |
+| tenor-opt, blocs dynamiques | 0,850 s |
+| tenor-opt, les trois `int32[16]` en `new<stack>` (famille 3) | 1,721 s |
+
+Sur la pile, le cœur prend deux fois plus de temps, le temps de Rust et de C : les tableaux du
+tas sont mieux optimisés par tenorc. Familles restantes : n est lu à l'exécution (2), Tenor n'a
+ni contrôle de l'inlining ni aliasing (4, 5), rien n'est boxé (6), le cœur n'alloue rien (7) ;
+des `int8` sont exclus par l'annexe A.3 (retournements dans des `int`/`int32`). Décision : copie
+du multi, en-tête qui renvoie ici, ligne dans `opt-copies.txt`.
+
+**java-opt : gardé, non conforme.** 0,912 × java, mais IC [0,896 ; 1,075]. Le multi Java est
+bimodal, environ 2,2 s dans 30 % des runs et 2,65 s dans les autres. `-XX:+PrintCompilation`
+(diagnostic seulement) montre pourquoi : chaque thread passe sa vie dans un seul appel de
+`block()`, que C2 compile en cours d'exécution (OSR). Entré à la boucle des retournements
+(bytecode 213), le code donne le mode rapide ; entré à la boucle d'échange (bytecode 229), le
+mode lent. L'opt appelle `block()` 768 fois : compilé normalement, il est stable autour de
+2,4 s, mieux que la médiane du multi mais jamais aussi bien que son bon mode, d'où un IC qui
+atteint 1. Essais (mêmes conditions, médianes) :
+
+| Variante | Médiane |
+|---|---|
+| java (multi) | 2,62–2,64 s (bimodal : 2,19–2,31 ou 2,62–2,85) |
+| java-opt, 256 blocs par thread | 2,41–2,43 s |
+| 16, 64, 1 024 ou 4 096 blocs par thread | 2,34–2,40 s |
+| `flips()` dans une méthode à part | 2,375 s |
+
+Il faudrait environ 2,15 s de façon stable. Java n'a que la famille 1, déjà à 97,6 % des cœurs
+(7,0 s de CPU pour 2,39 s) ; les options `-XX` qui fixeraient le JIT sont interdites. Une copie
+du multi hériterait de sa loterie et perdrait les 9 % de la médiane. Décision du 2026-12-22 :
+java-opt gardé tel quel, non conforme, donc hors classement de la table opt tant qu'il ne bat
+pas le bon mode du multi.
+
+Bench de la table opt du 2026-12-22 (6 manches), après ces décisions : tenor-opt 0,999
+[0,998 ; 1,003] × tenor, copie justifiée. Le multi Java tombe cette fois surtout dans son bon
+mode (médiane 2,231 s, de 2,147 à 2,658 s) : java-opt (2,404 s) en est à 1,078 [0,920 ; 1,106],
+plus lent que son témoin. Le verdict reste le même ; le ratio de java-opt dépend surtout de la
+loterie du JIT dans le multi.
