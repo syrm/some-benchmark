@@ -683,3 +683,16 @@ Bench de la table opt du 2026-12-22 (6 manches), après ces décisions : tenor-o
 mode (médiane 2,231 s, de 2,147 à 2,658 s) : java-opt (2,404 s) en est à 1,078 [0,920 ; 1,106],
 plus lent que son témoin. Le verdict reste le même ; le ratio de java-opt dépend surtout de la
 loterie du JIT dans le multi.
+
+## revcomp : remplissage Rust opt
+
+22 décembre 2026, VM ARM64 OrbStack (quota 4 CPU), Rust 1.100.1, taille opt
+`fasta 25000000`, `BENCH_CPU=3`, affinité CPU 1,2,3. Sur 60 paires alternées,
+la médiane passe de 103,75 à 94,13 ms (−9,27 %, 60 victoires). Sur cinq mesures,
+le pic RSS est de 374 144–374 296 Kio avant et 374 128–374 284 Kio après.
+
+Douze comparaisons alternées à cette taille donnent 93,77 ms pour l'opt modifié,
+201,09 ms pour single et 125,22 ms pour multi. Les intervalles bootstrap à 95 %
+du ratio médian apparié opt/single et opt/multi sont respectivement [0,463 ; 0,474]
+et [0,741 ; 0,765]. Résultats à confirmer sur x86. Le remplissage utilise `zip` et
+`rev` sans `unsafe` ; le compilateur peut ainsi retirer lui-même des contrôles.
