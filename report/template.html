@@ -752,7 +752,7 @@ function renderStartup() {
   const t = document.getElementById('t');
   t.classList.add('unranked', 'startup');
   t.innerHTML = `<thead><tr><th>Langage</th><th>Mémoire × temps</th><th>Temps réel</th><th>Temps CPU</th><th>Mémoire</th></tr></thead><tbody>` +
-    (progs.length ? progs.map(p => `<tr><td><b>${esc(langName(p.lang))}</b></td>${['cost', 'wall', 'cpu', 'mem'].map(m => `<td>${cell(p, m)}</td>`).join('')}</tr>`).join('')
+    (progs.length ? progs.map(p => `<tr><td><b>${progName({...p, name: langName(p.lang)})}</b></td>${['cost', 'wall', 'cpu', 'mem'].map(m => `<td>${cell(p, m)}</td>`).join('')}</tr>`).join('')
       : `<tr><td colspan="5" class="dash">Aucun programme vide mesuré pour ce tableau.</td></tr>`) + '</tbody>';
   controls();
 }
