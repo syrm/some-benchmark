@@ -1,11 +1,8 @@
-// binarytrees, opt table (SPEC.md §5.4, annex A.2): a copy of the multi program, as §5.4
-// allows when no family gains 3 %; the trials and their measurements are in JOURNAL.md. Blocks
-// of trees of every depth taken one by one from an atomic counter, deepest first, the two big
-// trees among the tasks (family 1), took 0.989 × the multi's time on the bench machine. Rust's
-// standard library has no arena (family 7; bumpalo and typed_arena are third-party), and a
-// node is already one Box of a struct (family 3). The multi's description follows.
-//
-// binarytrees, multi table (SPEC.md, annex A.2): the single's algorithm and trees (one Box per node
+// binarytrees, opt table (SPEC.md §5.4, annex A.2): proposed family 3 pair layout, subject to
+// maintainer interpretation. Each node has one Box from the default allocator, without an arena;
+// allocate the parent before recursing left then right, and install both children together.
+// Check and recursive drop stay left then right. ARM64 results are exploratory, not qualification.
+// As in multi, the single's algorithm and trees are used (one Box per node
 // from the default allocator, the node before its children, each tree freed node by node by a
 // recursive drop as soon as it is checked). The stretch tree and the long-lived tree are made on
 // the main thread; the 2^(maxD - d + minD) trees of each depth are split into T contiguous static
@@ -15,22 +12,22 @@
 use std::thread;
 
 struct Node {
-    left: Option<Box<Node>>,
-    right: Option<Box<Node>>,
+    children: Option<(Box<Node>, Box<Node>)>,
 }
 
 fn make(d: i32) -> Box<Node> {
-    let mut n = Box::new(Node { left: None, right: None });
+    let mut n = Box::new(Node { children: None });
     if d > 0 {
-        n.left = Some(make(d - 1));
-        n.right = Some(make(d - 1));
+        let left = make(d - 1);
+        let right = make(d - 1);
+        n.children = Some((left, right));
     }
     n
 }
 
 fn check(n: &Node) -> i64 {
-    let Some(left) = &n.left else { return 1 };
-    1 + check(left) + check(n.right.as_deref().unwrap())
+    let Some((left, right)) = &n.children else { return 1 };
+    1 + check(left) + check(right)
 }
 
 fn threads() -> i64 {
