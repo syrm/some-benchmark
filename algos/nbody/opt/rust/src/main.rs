@@ -1,8 +1,5 @@
-// nbody, opt table (SPEC.md §5.4): a copy of the single program (rust-single), as §5.4 allows when no
-// family gains 3 %; the trials and their measurements are in JOURNAL.md. Each step needs the one
-// before and has only ten pairs, too little to share between threads (family 1); the bodies are
-// already structs in an array, and a structure of arrays was 73 % slower in Rust (family 3);
-// advance is already inlined and its bodies already a &mut borrow (families 4 and 5).
+// nbody, opt table (SPEC.md §5.4): disjoint mutable slices provide aliasing information (family 5).
+// The compiler unrolls and vectorizes the pairs itself, with the same operations in the same order.
 //
 // As in the single: five bodies (the Sun, Jupiter, Saturn, Uranus, Neptune), each a struct of seven
 // 64-bit floats in an array. The Sun gets the opposite of the total momentum, then n steps of 0.01:
@@ -30,19 +27,21 @@ fn planet(x: f64, y: f64, z: f64, vx: f64, vy: f64, vz: f64, mass: f64) -> Body 
 
 fn advance(bodies: &mut [Body; 5], dt: f64) {
     for i in 0..5 {
-        for j in i + 1..5 {
-            let dx = bodies[i].x - bodies[j].x;
-            let dy = bodies[i].y - bodies[j].y;
-            let dz = bodies[i].z - bodies[j].z;
+        let (left, right) = bodies.split_at_mut(i + 1);
+        let a = &mut left[i];
+        for b in right {
+            let dx = a.x - b.x;
+            let dy = a.y - b.y;
+            let dz = a.z - b.z;
             let d2 = (dx * dx + dy * dy) + dz * dz;
             let mag = dt / (d2 * d2.sqrt());
-            let (mi, mj) = (bodies[i].mass, bodies[j].mass);
-            bodies[i].vx -= (dx * mj) * mag;
-            bodies[i].vy -= (dy * mj) * mag;
-            bodies[i].vz -= (dz * mj) * mag;
-            bodies[j].vx += (dx * mi) * mag;
-            bodies[j].vy += (dy * mi) * mag;
-            bodies[j].vz += (dz * mi) * mag;
+            let (mi, mj) = (a.mass, b.mass);
+            a.vx -= (dx * mj) * mag;
+            a.vy -= (dy * mj) * mag;
+            a.vz -= (dz * mj) * mag;
+            b.vx += (dx * mi) * mag;
+            b.vy += (dy * mi) * mag;
+            b.vz += (dz * mi) * mag;
         }
     }
     for b in bodies.iter_mut() {
