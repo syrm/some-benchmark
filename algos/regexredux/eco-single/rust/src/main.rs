@@ -3,10 +3,9 @@
 // headers and newlines removed (">.*\n|\n" replaced by nothing), then the ten tasks run one after
 // the other on that sequence: tasks 1 to 9 count the non-overlapping matches of the nine variants,
 // task 0 applies the five IUB replacements one after the other and keeps the final length. One
-// thread.
+// thread. The raw input is freed after cleaning, and task 0 consumes the sequence.
 
 use regex::bytes::Regex;
-use std::borrow::Cow;
 use std::io::{self, Read, Write};
 
 const VARIANTS: [&str; 9] = [
@@ -27,14 +26,10 @@ fn replace(pattern: &str, replacement: &str, seq: &[u8]) -> Vec<u8> {
     Regex::new(pattern).unwrap().replace_all(seq, replacement.as_bytes()).into_owned()
 }
 
-/// Task 0: the length after the five IUB replacements; task i (1 to 9): the matches of variant i - 1.
-fn task(i: usize, seq: &[u8]) -> usize {
-    if i > 0 {
-        return count(VARIANTS[i - 1], seq);
-    }
-    let mut s = Cow::Borrowed(seq);
+/// Task 0: the length after the five IUB replacements.
+fn task0(mut s: Vec<u8>) -> usize {
     for (pattern, replacement) in IUB {
-        s = Cow::Owned(replace(pattern, replacement, &s));
+        s = replace(pattern, replacement, &s);
     }
     s.len()
 }
@@ -42,15 +37,19 @@ fn task(i: usize, seq: &[u8]) -> usize {
 fn main() -> io::Result<()> {
     let mut input = Vec::new();
     io::stdin().lock().read_to_end(&mut input)?;
+    let input_len = input.len();
     let seq = replace(">.*\n|\n", "", &input);
+    drop(input);
     let mut results = [0; 10];
-    for i in (1..10).chain([0]) {
-        results[i] = task(i, &seq);
+    for i in 1..10 {
+        results[i] = count(VARIANTS[i - 1], &seq);
     }
+    let seq_len = seq.len();
+    results[0] = task0(seq);
     let mut out = io::stdout().lock();
     for (variant, result) in VARIANTS.iter().zip(&results[1..]) {
         writeln!(out, "{} {}", variant, result)?;
     }
-    writeln!(out, "\n{}\n{}\n{}", input.len(), seq.len(), results[0])?;
+    writeln!(out, "\n{}\n{}\n{}", input_len, seq_len, results[0])?;
     out.flush()
 }
