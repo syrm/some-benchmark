@@ -1,6 +1,5 @@
-// pidigits, opt (SPEC.md, §5.4 and annex A.10): a copy of the single program. The spigot is
-// sequential, each term needing the previous one, and no family of §5.4 is expected to win 3 % on
-// it: see JOURNAL.md, opt table. The single's description follows.
+// pidigits, opt (SPEC.md, §5.4 and annex A.10): force inlining of mul_from (family 4).
+// The spigot is sequential, each term needing the previous one. The single's description follows.
 //
 // pidigits, single (SPEC.md, annex A.10): Gibbons' spigot on multiprecision integers. For each term
 // k: acc = (acc + 2 * num) * (2k + 1), den = den * (2k + 1), num = num * k; when num <= acc, two
@@ -105,6 +104,7 @@ impl Big {
     }
 
     /// self = a * m, a >= 0: one pass, 64-bit carry.
+    #[inline(always)]
     fn mul_from(&mut self, a: &Big, m: u32) {
         self.d.resize(a.d.len(), 0);
         let mut carry = 0u64;

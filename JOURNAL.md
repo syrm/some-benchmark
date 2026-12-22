@@ -243,8 +243,12 @@ donne), si bien que les threads libres prennent le reste quand une tâche est lo
 | jsonparse | les 10 tours l'un après l'autre (§5.4) ; dans chacun, l'analyse reste séquentielle et le parcours du tableau des enregistrements est coupé en `BENCH_CPU` blocs, chacun sur son thread : C, Rust, Nim (avec `{.acyclic.}` sur le nœud) et Zig (avec un `FixedBufferAllocator` pour l'arbre, vidé après chaque tour : 0,449 × le single, contre 0,97 avec le parcours seul). Copies du single : C#, Go et Java (le parcours parallèle : de 0,99 à 1,00 × le single, l'analyse domine ; la paralléliser demanderait une passe de plus sur le texte), Tenor (parcours parallèle et régions plus lents) |
 | jsonserialize | les 10 tours l'un après l'autre (§5.4) ; dans chacun, le générateur tourne sur le thread principal et garde ses tirages, `BENCH_CPU` threads construisent chacun un bloc contigu d'enregistrements, et le sérialiseur écrit un tableau d'au moins PAR_MIN éléments par blocs, chacun dans son propre tampon, mis bout à bout dans l'ordre : C, Rust, Zig, Go, Java et C#. Nim : un thread par bloc construit, écrit puis libère son bloc (libérer un nœud depuis un autre thread passe par le chemin lent de l'allocateur de Nim). Tenor : l'arbre de chaque tour dans une région, libérée d'un coup après l'écriture (famille 7) |
 | nbody | disposition mémoire : `struct Body` dans le tableau en Tenor (-5 % ; `new<aos>` et `new<stack>` identiques, `new<soa>` 2,3 fois plus lent), `object` au lieu de `ref object` en Nim, structure de tableaux de `double` en Java (-9 %). Copies du single : C, Rust, Zig, Go et C# (types valeur déjà présents ou sans gain : `struct Body` en C# 0,994 × le single ; la structure de tableaux essayée sans gain : Go et C# dans le bruit, C +28 %, Rust +73 %, Zig 2,1 fois plus lent : un struct laisse le compilateur traiter vx, vy, vz ensemble ; Nim +5 %) |
-| pidigits | aucune : calcul séquentiel sur les entiers multiprécision écrits à la main, programme identique au single |
+| pidigits | calcul séquentiel sur les entiers multiprécision écrits à la main ; Rust : inlining forcé de `mul_from` (famille 4) ; autres langages : copies du single |
 | threadring, virtualthreads | pas de tableau optimisé : ce sont déjà des benchmarks de concurrence |
+
+Pidigits Rust opt : sur une VM Linux ARM64, `BENCH_CPU=3`, 30 paires alternées :
+2,717 s → 2,527 s avec `#[inline(always)]` sur `mul_from`. Pas de mesure x86.
+L'inlining forcé n'a pas été essayé dans les autres langages.
 
 Essai jsonserialize Rust opt : libérer le texte du tour précédent avant de construire le suivant,
 au lieu de le garder pendant la construction. Sur une VM Linux ARM64 (quota 4 CPU, `BENCH_CPU=3`),
@@ -683,3 +687,16 @@ Bench de la table opt du 2026-12-22 (6 manches), après ces décisions : tenor-o
 mode (médiane 2,231 s, de 2,147 à 2,658 s) : java-opt (2,404 s) en est à 1,078 [0,920 ; 1,106],
 plus lent que son témoin. Le verdict reste le même ; le ratio de java-opt dépend surtout de la
 loterie du JIT dans le multi.
+
+## revcomp : remplissage Rust opt
+
+22 décembre 2026, VM ARM64 OrbStack (quota 4 CPU), Rust 1.100.1, taille opt
+`fasta 25000000`, `BENCH_CPU=3`, affinité CPU 1,2,3. Sur 60 paires alternées,
+la médiane passe de 103,75 à 94,13 ms (−9,27 %, 60 victoires). Sur cinq mesures,
+le pic RSS est de 374 144–374 296 Kio avant et 374 128–374 284 Kio après.
+
+Douze comparaisons alternées à cette taille donnent 93,77 ms pour l'opt modifié,
+201,09 ms pour single et 125,22 ms pour multi. Les intervalles bootstrap à 95 %
+du ratio médian apparié opt/single et opt/multi sont respectivement [0,463 ; 0,474]
+et [0,741 ; 0,765]. Résultats à confirmer sur x86. Le remplissage utilise `zip` et
+`rev` sans `unsafe` ; le compilateur peut ainsi retirer lui-même des contrôles.
