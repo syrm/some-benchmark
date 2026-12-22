@@ -1,9 +1,10 @@
-// reverse-complement, opt table (SPEC.md §5.4, annex A.12): a copy of the multi program, as §5.4
-// allows when no family gains 3 %; the trials and their measurements are in JOURNAL.md. Filling
-// and writing a sequence while the main thread compacts the next (family 1) took 0.988 × the
-// multi's time on the bench machine: the time goes to reading and writing, and three sequences
-// leave little to overlap (the same in C# and Tenor, JOURNAL.md). There is no structure to
-// lay out, no call to inline and nothing allocated per item. The multi's description follows.
+// revcomp, opt table (SPEC.md §5.4, annex A.12): the multi program, whose output lines are each
+// filled by a loop written so that the compiler can drop bounds checks (family 9, JOURNAL.md,
+// revcomp). Overlapping the fill and write of a sequence with the compaction of the next
+// (family 1) gained nothing on the bench machine: the time goes to reading and writing, and three
+// sequences leave little to overlap. There is no structure to lay out, no call to inline and
+// nothing allocated per item. With the family 9 loop: 0.780 × the multi's memory × time on the
+// bench machine (0.840 s against 1.077 s). The multi's description follows.
 //
 // reverse-complement, multi table (SPEC.md, annex A.12): the single program's algorithm (the whole
 // input read into one buffer by allocRemaining, each sequence compacted in place after its header
@@ -23,7 +24,11 @@ fn fill(seq: []const u8, out: []u8, first: usize, last: usize) void {
     const len = seq.len;
     for (first..last) |l| {
         const end = @min(LINE * (l + 1), len);
-        for (LINE * l..end) |i| out[i + l] = comp[seq[len - 1 - i]];
+        // The part of seq the line reads, taken from its end by the standard reverse iterator
+        // (family 9): LLVM proves no index of the loop in bounds, so an indexed read keeps a bounds
+        // and an overflow check per nucleotide; the iterator keeps only the check of its `.?`.
+        var it = std.mem.reverseIterator(seq[len - end .. len - LINE * l]);
+        for (out[LINE * l + l .. end + l]) |*o| o.* = comp[it.next().?];
         out[end + l] = '\n';
     }
 }

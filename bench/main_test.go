@@ -398,16 +398,17 @@ func TestBuild(t *testing.T) {
 }
 
 // The opt table measures with its programs the single and multi programs of their languages, as
-// witnesses (SPEC §5.4, "Jamais plus lent"), and checks each opt program against the fastest.
+// witnesses (SPEC §5.4, "Jamais moins bien en mémoire × temps"), and checks each opt program against
+// the best of them in memory × time.
 func TestOptCheck(t *testing.T) {
 	sleep := func(s string) string { return "#!/bin/sh\nsleep " + s + "\necho x\n" }
 	root := repo(t, "demo | - | 10 | | 10\n", map[string]string{
 		"algos/demo/bin/rust-single.run": "./mocks/slow\n",
-		"algos/demo/bin/rust-opt.run":    "./mocks/fast\n", // faster: conforming
+		"algos/demo/bin/rust-opt.run":    "./mocks/fast\n", // better: conforming
 		"algos/demo/bin/go-single.run":   "./mocks/mid\n",
-		"algos/demo/bin/go-opt.run":      "./mocks/mid\n", // as fast: not conforming
+		"algos/demo/bin/go-opt.run":      "./mocks/mid\n", // as good: not conforming
 		"algos/demo/bin/zig-single.run":  "./mocks/mid\n",
-		"algos/demo/bin/zig-opt.run":     "./mocks/mid\n", // as fast, but a listed copy
+		"algos/demo/bin/zig-opt.run":     "./mocks/mid\n", // as good, but a listed copy
 		"algos/demo/bin/c-opt.run":       "./mocks/mid\n", // no witness
 		"algos/demo/bin/nim-single.run":  "./mocks/mid\n", // no opt program: no witness of anything
 		"opt-copies.txt":                 "# ALGO LABEL: reason\ndemo zig-opt: no family gains 3 % (JOURNAL.md, opt)\n",
@@ -438,12 +439,12 @@ func TestOptCheck(t *testing.T) {
 	for _, v := range doc.Metadata.OptCheck {
 		got[v.Program] = v
 	}
-	for label, want := range map[string]string{"rust-opt": "faster", "go-opt": "not-faster", "zig-opt": "copy", "c-opt": "no-witness"} {
+	for label, want := range map[string]string{"rust-opt": "better", "go-opt": "not-better", "zig-opt": "copy", "c-opt": "no-witness"} {
 		if got[label].Status != want {
 			t.Errorf("%s: %+v, want %s", label, got[label], want)
 		}
 	}
-	if v := got["rust-opt"]; v.Witness != "rust-single" || v.Ratio > 0.5 || v.High >= 1 {
+	if v := got["rust-opt"]; v.Witness != "rust-single" || v.Metric != "memory_x_time" || v.Ratio > 0.5 || v.High >= 1 {
 		t.Errorf("rust-opt: %+v", v)
 	}
 	if md := read(t, root+"/results/demo/results-opt.md"); !strings.Contains(md, "`rust-single` (témoin, non classé)") || !strings.Contains(md, "non conforme") {

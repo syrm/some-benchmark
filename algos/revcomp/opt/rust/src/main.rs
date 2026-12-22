@@ -7,7 +7,9 @@
 // before the next starts, so the output keeps the input's order. The output lines of a sequence
 // are split into contiguous runs, one per thread, the calling thread taking the last. At most
 // BENCH_CPU threads: T-1 fill a sequence while the main thread compacts the next, T fill the last
-// one; with one, everything runs in turn on the main thread.
+// one; with one, everything runs in turn on the main thread. Each output line is filled by zip and
+// rev over subslices of out and seq, which lets the compiler drop the bounds checks of the loop
+// (family 9).
 
 use std::io::{self, BufRead, Read, Write};
 use std::mem;

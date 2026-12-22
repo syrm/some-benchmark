@@ -384,15 +384,22 @@ qui manque à la bibliothèque standard. `make test-report` le vérifie sur tous
 tableau et programme, avec leurs bibliothèques ; une bibliothèque entre parenthèses accompagne une
 autre et n'a pas de note à elle (`num-traits` avec `num-bigint`).
 
-**Contrôle du tableau opt (SPEC §5.4, « Jamais plus lent »).** Le tableau opt mesure aussi, comme
-témoins, les programmes single et multi de chaque langage qui a un programme opt (même si `FILTER` ne
-garde que les opt), dans les mêmes manches et à la taille opt. Pour chaque programme opt, `bench` prend le
-témoin le plus rapide de son langage et calcule le rapport des médianes, avec son intervalle de
-confiance à 95 % par bootstrap (manches tirées avec remise, appariées). Le programme est conforme si le
-rapport est au plus 0,97 et l'intervalle entièrement sous 1. Le verdict est dans
-`results-opt-*.md` (tableau « Contrôle ») et `results-opt-*.json` (`metadata.opt_check`). Exception :
-`opt-copies.txt` (`algo label: raison`) liste les programmes opt qui recopient leur single ou multi parce
-qu'aucune famille ne gagne 3 % (`JOURNAL.md`). Le rapport montre les témoins dans le détail de la ligne,
+**Contrôle du tableau opt (SPEC §5.4, « Jamais moins bien en mémoire × temps »).** Le tableau opt
+mesure aussi, comme témoins, les programmes single et multi de chaque langage qui a un programme opt
+(même si `FILTER` ne garde que les opt), dans les mêmes manches et à la taille opt. Pour chaque
+programme opt, `bench` prend le témoin de son langage dont la mémoire × temps (temps réel × pic de
+RSS de chaque manche) a la médiane la plus basse, et calcule le rapport des médianes de mémoire ×
+temps, avec son intervalle de confiance à 95 % par bootstrap (manches tirées avec remise,
+appariées). Le programme est conforme si le rapport est au plus 0,97 et l'intervalle entièrement
+sous 1. Le verdict est dans `results-opt-*.md` (tableau « Contrôle ») et `results-opt-*.json`
+(`metadata.opt_check`, `metric: memory_x_time`). Les résultats mesurés avant cette règle portent
+encore le verdict de l'ancienne, sur le temps réel (`faster`, `not-faster`) : le rapport recalcule
+le verdict de la mémoire × temps à partir de leurs manches, de la même façon, avec les copies de
+l'`opt-copies.txt` actuel, et le marque « recalculé, à remesurer ». Dans la grille du rapport, le
+chiffre d'un programme opt qui n'est pas meilleur que son témoin mais reste (copie justifiée, ou
+témoin non mesuré) porte la marque ≈ ; son infobulle donne le rapport au témoin et la raison. Exception : `opt-copies.txt` (`algo label: raison`) liste les programmes opt qui
+recopient leur single ou multi parce qu'aucune famille ne gagne 3 % de mémoire × temps
+(`JOURNAL.md`). Le rapport montre les témoins dans le détail de la ligne,
 marqués « témoin, non classé », et met hors classement un programme opt non conforme, avec la raison.
 
 **Programmes hors classement.** `report-exclude.txt`, au même format (`algo label: raison`), retire

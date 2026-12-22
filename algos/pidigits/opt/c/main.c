@@ -1,6 +1,7 @@
-/* pidigits, opt (SPEC.md, §5.4 and annex A.10): a copy of the single program. The spigot is
- * sequential, each term needing the previous one, and no family of §5.4 is expected to win 3 % on
- * it: see JOURNAL.md, opt table. The single's description follows.
+/* pidigits, opt (SPEC.md, §5.4 and annex A.10): the single program with mul_from forced
+ * inline by always_inline (family 4), as in rust-opt (JOURNAL.md, pidigits). The spigot is
+ * sequential, each term needing the previous one. If forcing the inlining does not gain 3 %,
+ * this program goes back to a copy of the single. The single's description follows.
  *
  * pidigits, single (SPEC.md, annex A.10): Gibbons' spigot on multiprecision integers. For each term
  * k: acc = (acc + 2 * num) * (2k + 1), den = den * (2k + 1), num = num * k; when num <= acc, two
@@ -141,7 +142,7 @@ static void add_signed(Big *x, const Big *y, int yneg) {
 }
 
 /* x = a * m, a >= 0, x other than a: one pass, 64-bit carry. */
-static void mul_from(Big *x, const Big *a, uint32_t m) {
+static inline __attribute__((always_inline)) void mul_from(Big *x, const Big *a, uint32_t m) {
     reserve(x, a->n);
     x->n = a->n;
     uint64_t carry = 0;

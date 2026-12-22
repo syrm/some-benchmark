@@ -6,11 +6,13 @@
 // doubled when full (strings escaped by hand and written in UTF-8, numbers through the UTF-8
 // TryFormat of long and double), then drops the tree. Prints the bytes of the 10 texts and the
 // CRC-32 (IEEE, hand-written on a 256-entry table) of the last one.
-// One feature of §5.4, family 1, inside each round, with BENCH_CPU tasks (Task.Run) and contiguous
+// Features of §5.4. Family 1, inside each round, with BENCH_CPU tasks (Task.Run) and contiguous
 // blocks of records: the generator runs on the main thread, in order, and keeps its draws (as
 // fasta's multi does); each task builds one block of records from them, appended in order to the
 // records array. The serializer splits an array of at least ParMin elements into blocks, each
 // written by its own task into its own buffer, appended in order to the text.
+// Family 8 (early release): the text of the previous round is let go before the next tree is built,
+// and the tree once written, so that the garbage collector may take them back.
 using System.Globalization;
 using System.Text;
 
@@ -357,9 +359,11 @@ static class Program
         Bytes last = null;
         for (int round = 0; round < 10; round++)
         {
+            last = null; // the previous text, collectable before the next tree is built
             Node tree = Build(n, t);
             var text = new Bytes();
             Write(text, tree, t);
+            tree = null; // the tree, collectable before the next one is built
             bytes += text.Length;
             last = text;
         }

@@ -33,7 +33,10 @@ type Program struct {
 	Note     string    `json:"note,omitempty"`
 	Excluded string    `json:"excluded,omitempty"`
 	// Opt is, for an opt program, the check of SPEC §5.4 (optText); a program that fails it is Excluded.
+	// OptMark, when its number is not better than its witness but it stays (a copy, no witness),
+	// is the short mark of its cell (optMark); Opt then says why it stays.
 	Opt     string  `json:"opt,omitempty"`
+	OptMark string  `json:"optMark,omitempty"`
 	Foreign *Shares `json:"foreign,omitempty"`
 	Src     string  `json:"src,omitempty"`
 	SrcDir  bool    `json:"srcDir,omitempty"`
@@ -72,24 +75,34 @@ type Row struct {
 	Rounds int    `json:"rounds,omitempty"`
 	Warmup int    `json:"warmup,omitempty"`
 	// Witnesses are, in the opt table, the single and multi programs measured with the opt programs
-	// (SPEC §5.4, "Jamais plus lent"): shown in the details of the row, never ranked; OptCheck is the
-	// check of each opt program against the fastest of its language (bench/optcheck.go).
+	// (SPEC §5.4, "Jamais moins bien en mémoire × temps"): shown in the details of the row, never ranked;
+	// OptCheck is the check of each opt program against the best of its language in memory × time
+	// (bench/optcheck.go).
 	Witnesses []*Program   `json:"witnesses,omitempty"`
 	OptCheck  []OptVerdict `json:"optCheck,omitempty"`
+	// memTime is, in the opt table, the memory × time (MiB·s) of each run of each program, by
+	// label then round: recheckOpt computes from it the verdicts measured before the rule of memory
+	// × time.
+	memTime map[string]map[int]float64
 	// Toolchains is the content of results-*.toolchains, gathered into Data.Toolchains.
 	Toolchains string `json:"-"`
 }
 
-// OptVerdict is the check of an opt program (SPEC §5.4), as bench writes it: Status is faster,
-// copy, not-faster or no-witness.
+// OptVerdict is the check of an opt program (SPEC §5.4), as bench writes it: Status is better,
+// copy, not-better or no-witness, and Metric "memory_x_time". A verdict measured before the rule
+// of memory × time has no Metric and compared the wall time: Status faster or not-faster.
 type OptVerdict struct {
 	Program string  `json:"program"`
+	Metric  string  `json:"metric,omitempty"`
 	Witness string  `json:"witness,omitempty"`
 	Ratio   float64 `json:"ratio,omitempty"`
 	Low     float64 `json:"ci95_low,omitempty"`
 	High    float64 `json:"ci95_high,omitempty"`
 	Status  string  `json:"status"`
 	Reason  string  `json:"reason,omitempty"`
+	// Recomputed: computed by the report from the runs of results measured before the rule of
+	// memory × time (recheckOpt), not by bench.
+	Recomputed bool `json:"recomputed,omitempty"`
 }
 
 // hyperfine is the part of a hyperfine JSON export the report reads.
@@ -108,6 +121,7 @@ type hyperfine struct {
 			Mem  struct{ Median float64 } `json:"memory_peak_resident"`
 		} `json:"summary"`
 		Measurements []struct {
+			Round    int                     `json:"round"`
 			ExitCode int                     `json:"exit_code"`
 			Wall     struct{ Value float64 } `json:"time_wall_clock"`
 			CPU      struct{ Value float64 } `json:"time_cpu"`
@@ -183,9 +197,12 @@ func tableRows(root, table, suffix string) ([]*Row, time.Time, error) {
 			for _, r := range h.Results {
 				failed := 0
 				var w, c, mem []float64
+				memTime := map[int]float64{} // round → memory × time (MiB·s), for recheckOpt
 				for _, m := range r.Measurements {
 					if m.ExitCode != 0 {
 						failed++
+					} else {
+						memTime[m.Round] = m.Wall.Value * m.Mem.Value / (1 << 20)
 					}
 					w = append(w, round(m.Wall.Value, 1e5))
 					c = append(c, round(m.CPU.Value, 1e5))
@@ -196,6 +213,12 @@ func tableRows(root, table, suffix string) ([]*Row, time.Time, error) {
 					Runs: len(r.Measurements), Failed: failed, W: w, C: c, M: mem,
 					Build: read(filepath.Join(bins, r.Name+".cmd")),
 					Run:   strings.ReplaceAll(read(filepath.Join(bins, r.Name+".run")), root+"/", "")})
+				if table == "opt" {
+					if row.memTime == nil {
+						row.memTime = map[string]map[int]float64{}
+					}
+					row.memTime[r.Name] = memTime
+				}
 			}
 			row.Seed, row.Rounds, row.Warmup = h.Metadata.Seed, h.Metadata.Rounds, h.Metadata.Warmup
 			if table == "opt" {
@@ -274,23 +297,54 @@ func optVerdict(r *Row, label string) *OptVerdict {
 	return nil
 }
 
-// optText describes the check of an opt program (SPEC §5.4, "Jamais plus lent") in French.
+// optText describes the check of an opt program (SPEC §5.4, "Jamais moins bien en mémoire × temps")
+// in French: whether its number is better than its best witness, by how much, and, when it is not
+// but the program stays (a copy), why. A verdict on the wall time, measured before that rule and
+// not recomputed, says so; a verdict recomputed by the report from older runs says so too.
 func optText(v *OptVerdict) string {
 	num := func(x float64) string { return strings.Replace(strconv.FormatFloat(x, 'f', 2, 64), ".", ",", 1) }
+	quantity := "la mémoire × temps"
+	if v.Metric == "" {
+		quantity = "le temps"
+	}
 	vs := ""
 	if v.Witness != "" && v.Ratio > 0 {
-		vs = fmt.Sprintf("%s × le temps de %s", num(v.Ratio), v.Witness)
+		vs = fmt.Sprintf("%s × %s de %s", num(v.Ratio), quantity, v.Witness)
 		if v.High > 0 {
 			vs += fmt.Sprintf(" (IC 95 %% %s – %s)", num(v.Low), num(v.High))
 		}
 	}
-	switch v.Status {
-	case "faster":
-		return "Conforme (SPEC §5.4) : plus rapide que le meilleur programme single ou multi de son langage, " + vs
-	case "copy":
-		return "Copie du programme single ou multi, justifiée (SPEC §5.4) : " + v.Reason
-	case "not-faster":
-		return "Non conforme (SPEC §5.4) : pas plus rapide de 3 % au moins que le meilleur programme single ou multi de son langage, avec un intervalle de confiance entièrement sous 1 : " + vs
+	tail := ""
+	switch {
+	case v.Metric == "":
+		tail = " Verdict de l'ancienne règle « Jamais plus lent », sur le temps réel : à remesurer en mémoire × temps."
+	case v.Recomputed:
+		tail = " Verdict recalculé par le rapport depuis les manches publiées, mesurées avant la règle de la mémoire × temps : à remesurer."
 	}
-	return "Sans témoin (SPEC §5.4) : aucun programme single ou multi de son langage n'a été mesuré avec lui"
+	switch v.Status {
+	case "better":
+		return "Conforme (SPEC §5.4) : meilleur que le meilleur programme single ou multi de son langage en mémoire × temps, " + vs + "." + tail
+	case "faster":
+		return "Conforme (SPEC §5.4) : plus rapide que le meilleur programme single ou multi de son langage, " + vs + "." + tail
+	case "copy":
+		cmp := "pas meilleur que son témoin"
+		if v.Ratio > 0 && v.Ratio <= 1-optGain && v.High > 0 && v.High < 1 {
+			cmp = "pourtant meilleur que son témoin (sa ligne de opt-copies.txt est à revoir)"
+		}
+		if vs != "" {
+			cmp += ", " + vs
+		}
+		return "Copie du programme single ou multi, " + cmp + ". Autorisée à rester (SPEC §5.4, opt-copies.txt) parce que : " + v.Reason + "." + tail
+	case "not-better":
+		return "Non conforme (SPEC §5.4) : mémoire × temps pas plus basse de 3 % au moins que le meilleur programme single ou multi de son langage, avec un intervalle de confiance entièrement sous 1 : " + vs + "." + tail
+	case "not-faster":
+		return "Non conforme (SPEC §5.4) : pas plus rapide de 3 % au moins que le meilleur programme single ou multi de son langage, avec un intervalle de confiance entièrement sous 1 : " + vs + "." + tail
+	}
+	return "Sans témoin (SPEC §5.4) : aucun programme single ou multi de son langage n'a été mesuré avec lui ; rien ne dit s'il est meilleur." + tail
+}
+
+// optFails says whether a verdict puts its opt program out of the ranking: not conforming, under
+// the rule of memory × time or, for a verdict measured before it, under the rule of wall time.
+func optFails(v *OptVerdict) bool {
+	return v.Status == "not-better" || v.Status == "not-faster"
 }

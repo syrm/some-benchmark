@@ -1,9 +1,10 @@
-// nbody, opt table (SPEC.md §5.4): a copy of the single program (zig-single), as §5.4 allows when
-// no family gains 3 %; the trials and their measurements are in JOURNAL.md. Each step needs the
-// one before and has only ten pairs, too little to share between threads (family 1); the bodies are
-// already structs in an array, and a structure of arrays was 2.1 times slower in Zig (family 3);
-// advance is already inlined, and its one array leaves noalias nothing to tell (families 4 and 5);
-// the constants are already comptime (family 2).
+// nbody, opt table (SPEC.md §5.4): the single program (zig-single), each pair computed by a function
+// whose two bodies are noalias pointers (family 5), as the disjoint slices of rust-opt
+// (JOURNAL.md, nbody); same operations in the same order. Each step needs the one before and has
+// only ten pairs, too little to share between threads (family 1); the bodies are already structs in
+// an array, and a structure of arrays was 2.1 times slower in Zig (family 3); the constants are
+// already comptime (family 2). If noalias does not gain 3 %, this program goes back to a copy of the
+// single.
 //
 // As in the single: five bodies (the Sun, Jupiter, Saturn, Uranus, Neptune), each a struct of
 // seven f64 in an array. The Sun gets the opposite of the total momentum, then n steps of 0.01: the
@@ -23,23 +24,26 @@ fn planet(x: f64, y: f64, z: f64, vx: f64, vy: f64, vz: f64, mass: f64) Body {
     return .{ .x = x, .y = y, .z = z, .vx = vx * DAYS_PER_YEAR, .vy = vy * DAYS_PER_YEAR, .vz = vz * DAYS_PER_YEAR, .mass = mass * SOLAR_MASS };
 }
 
+// One pair i < j: a and b are two different bodies, which noalias tells the compiler (family 5).
+fn pair(noalias a: *Body, noalias b: *Body, dt: f64) void {
+    const dx = a.x - b.x;
+    const dy = a.y - b.y;
+    const dz = a.z - b.z;
+    const d2 = (dx * dx + dy * dy) + dz * dz;
+    const mag = dt / (d2 * @sqrt(d2));
+    const mi = a.mass;
+    const mj = b.mass;
+    a.vx -= (dx * mj) * mag;
+    a.vy -= (dy * mj) * mag;
+    a.vz -= (dz * mj) * mag;
+    b.vx += (dx * mi) * mag;
+    b.vy += (dy * mi) * mag;
+    b.vz += (dz * mi) * mag;
+}
+
 fn advance(bodies: *[5]Body, dt: f64) void {
     for (0..5) |i| {
-        for (i + 1..5) |j| {
-            const dx = bodies[i].x - bodies[j].x;
-            const dy = bodies[i].y - bodies[j].y;
-            const dz = bodies[i].z - bodies[j].z;
-            const d2 = (dx * dx + dy * dy) + dz * dz;
-            const mag = dt / (d2 * @sqrt(d2));
-            const mi = bodies[i].mass;
-            const mj = bodies[j].mass;
-            bodies[i].vx -= (dx * mj) * mag;
-            bodies[i].vy -= (dy * mj) * mag;
-            bodies[i].vz -= (dz * mj) * mag;
-            bodies[j].vx += (dx * mi) * mag;
-            bodies[j].vy += (dy * mi) * mag;
-            bodies[j].vz += (dz * mi) * mag;
-        }
+        for (i + 1..5) |j| pair(&bodies[i], &bodies[j], dt);
     }
     for (bodies) |*b| {
         b.x += dt * b.vx;

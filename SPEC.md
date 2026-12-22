@@ -98,6 +98,18 @@ Un programme doit :
    glibc. `Formatter` de Java arrondit au demi supérieur le texte de `Double.toString`, un double
    arrondi qui diffère parfois : Java passe par
    `new BigDecimal(x).setScale(d, RoundingMode.HALF_EVEN)`.
+8. Hors opt, laisser à chaque tampon sa **durée de vie naturelle** : un tampon que nomme
+   l'annexe (entrée, séquence, texte, arbre…) vit jusqu'à la fin de la portée où le pseudo-code
+   le crée. Le programme n'en avance pas la libération : ni `free` anticipé, ni `drop`, ni
+   transfert de propriété (`move`, paramètre `sink`, fonction qui consomme le tampon) pour le
+   libérer plus tôt, ni référence lâchée (`= nil`, `= null`, `wasMoved`), ni ramasse-miettes
+   forcé (`runtime.GC()`, `System.gc()`, `GC.Collect()`). Seules exceptions : une libération
+   écrite dans le pseudo-code (`libérer` de binarytrees et jsonparse), et la valeur qu'une
+   affectation remplace (`s = remplacer(motif, r, s)`), libérée par le mécanisme par défaut du
+   langage : à l'affectation en Rust et en Nim, par un `free` juste après en C et en Zig, par le
+   ramasse-miettes ailleurs. Ce que le compilateur ou le runtime fait seul (analyse de vivacité,
+   déplacement au dernier usage) reste permis. Le pic de mémoire se compare ainsi à travail égal ;
+   opt peut avancer la libération (§5.4, famille 8).
 
 Les tableaux multi et opt lisent le nombre de threads dans `BENCH_CPU` (à défaut, le nombre de
 processeurs) et ne lancent pas plus de threads de calcul que cette valeur.
@@ -154,7 +166,8 @@ avec la structure imposée, la bibliothèque standard (et ce que livre le compil
 permise que pour la plomberie, et **aucune bibliothèque tierce** n'est admise, même dominante et
 écrite dans le langage. Il y **ajoute seulement les features que le langage apporte**, listées
 ci-dessous. Le parallélisme et la gestion de la mémoire sont de la plomberie : opt peut y utiliser
-les outils standard (pools, arènes) que single et multi s'interdisent. Un langage dont la
+les outils standard (pools, arènes) que single et multi s'interdisent, et avancer la libération des
+tampons (famille 8). Un langage dont la
 bibliothèque standard n'a pas de pool ou d'arène (Rust) n'en a pas en opt ; rayon et `bumpalo`
 restent dans l'écosystème. Le tableau a son propre classement ; les tableaux single et multi gardent leurs
 règles.
@@ -177,7 +190,7 @@ Retirer un contrôle dans le code (`get_unchecked` en Rust, `@setRuntimeSafety(f
 `{.push boundChecks: off.}` en Nim, pointeurs `unsafe` en C# ou en Go) n'en fait pas partie :
 c'est moins d'opérations, donc un autre travail, et Java n'en a pas l'équivalent dans son API
 standard. C'est interdit pour tous. Un contrôle que le compilateur retire de lui-même, sans
-directive dans le code, reste permis.
+directive dans le code, reste permis ; écrire une boucle pour l'y aider est la famille 9.
 
 **Familles permises :**
 
@@ -219,6 +232,29 @@ directive dans le code, reste permis.
    par thread). Les langages sans arène standard (Rust, Go, Java, C#, Nim) gardent leur gestion
    mémoire par défaut ; `typed_arena`, `bumpalo` (tiers) et `GOEXPERIMENT=arenas` (expérimental)
    sont exclus.
+8. **La libération anticipée** : libérer un tampon dès son dernier usage, avant la fin de la
+   portée où le pseudo-code le crée, ce que le §4 (point 8) interdit hors opt. `free`, `drop` ou
+   `deinit` au plus tôt, transfert de propriété (`move`, paramètre `sink`, fonction qui consomme
+   le tampon), référence lâchée (`= nil`, `= null`) pour que le ramasse-miettes puisse reprendre
+   l'objet. Le travail ne change pas, seul le pic de mémoire baisse. Le ramasse-miettes forcé
+   (`runtime.GC()`, `System.gc()`, `GC.Collect()`) n'en fait pas partie : c'est un réglage du
+   runtime, interdit pour tous.
+9. **L'écriture qui laisse le compilateur prouver les bornes** : écrire une boucle du cœur pour que
+   le compilateur voie que ses accès restent dans les bornes et retire de lui-même leurs
+   contrôles, sans directive ni code `unsafe`. Exemples : itérateurs (`iter`, `zip`, `rev`,
+   `chunks`, `rchunks`) en Rust, boucle `for` sur plusieurs tranches en Zig, sous-tranches
+   (`s[a:b:b]`) en Go, itération sur un `openArray` en Nim. L'algorithme, l'ordre des accès et les
+   opérations du pseudo-code restent les mêmes : chaque recherche, calcul ou écriture du single
+   est fait, et seuls les contrôles de bornes que le compilateur prouve inutiles disparaissent.
+   Un contrôle de longueur placé avant la boucle (sous-tranche, `assert`) est permis : c'est un
+   contrôle de plus, pas une directive qui en retire. `get_unchecked`, `@setRuntimeSafety`,
+   `boundChecks: off` et les pointeurs `unsafe` restent interdits (voir plus haut). Le single et
+   le multi restent une transcription directe du pseudo-code : une boucle réécrite pour retirer
+   des contrôles n'y a pas sa place, car à code égal leur question porte sur le compilateur. C n'a
+   pas de contrôles à retirer ; le JIT de Java et de C# retire déjà ceux des boucles simples.
+   L'effort égal (§8) s'applique : une réécriture gardée dans un langage est essayée dans les
+   autres langages qui gardent leurs contrôles de bornes (§7), et l'essai est consigné dans
+   `JOURNAL.md`.
 
 Toutes ces features gardent l'algorithme et la sortie à l'octet près : une nouvelle disposition ne
 change ni l'ordre des calculs flottants ni le nombre d'opérations.
@@ -244,14 +280,18 @@ change ni l'ordre des calculs flottants ni le nombre d'opérations.
 n'est pas calibré : un programme opt travaille sur la même entrée que les single et multi de son
 langage.
 
-**Jamais plus lent.** Un programme opt doit être plus rapide que le meilleur des programmes single
-et multi de son langage à la taille opt, mesurés ensemble selon le §9.1 : écart d'au moins 3 % et
-intervalle de confiance du rapport entièrement sous 1 (§10). S'il ne l'est pas, l'optimisation est ratée : le programme opt
-n'est pas conforme et doit être retravaillé (autre découpage, autre disposition, autre feature).
-Reprendre le programme single ou multi n'est pas une solution, sauf quand aucune famille du §5.4 ne
-fait gagner 3 % à l'algorithme dans ce langage, essais et mesures consignés dans `JOURNAL.md` : le
-programme opt est alors le plus rapide des programmes single et multi, recopié, et son en-tête
-renvoie au journal. C'est le cas attendu de pidigits (séquentiel), peut-être de nbody (cinq corps).
+**Jamais moins bien en mémoire × temps.** Un programme opt doit avoir une mémoire × temps (§9.3)
+plus basse que le meilleur des programmes single et multi de son langage, celui dont la mémoire ×
+temps est la plus basse, à la taille opt, mesurés ensemble selon le §9.1 : écart d'au moins 3 % et
+intervalle de confiance du rapport entièrement sous 1 (§10). C'est la grandeur du classement
+principal : un opt plus rapide qui prend d'autant plus de mémoire ne gagne rien, et un opt aussi
+rapide qui libère plus tôt (famille 8) gagne. Le temps réel seul ne décide pas. S'il ne l'est pas,
+l'optimisation est ratée : le programme opt n'est pas conforme et doit être retravaillé (autre
+découpage, autre disposition, autre feature). Reprendre le programme single ou multi n'est pas une
+solution, sauf quand aucune famille du §5.4 ne fait gagner 3 % de mémoire × temps à l'algorithme
+dans ce langage, essais et mesures consignés dans `JOURNAL.md` : le programme opt est alors le
+meilleur des programmes single et multi en mémoire × temps, recopié, et son en-tête renvoie au
+journal. C'est le cas attendu de pidigits (séquentiel), peut-être de nbody (cinq corps).
 
 **Journal.** Les features gardées par algorithme et par langage, et les portages essayés puis
 retirés avec leurs mesures, sont consignés dans `JOURNAL.md`. Ce journal n'ajoute aucune
@@ -464,7 +504,12 @@ Pour chaque tableau de chaque algorithme :
    remplissage de 0 à 4 096 octets, tirée au hasard) et la randomisation des adresses (ASLR) reste
    active. La position de la pile et du code déplace un temps de quelques pourcents (Mytkowicz et
    al., ASPLOS 2009 ; mesures de zstd dans `JOURNAL.md`) : la faire varier change ce biais en bruit, que la médiane du
-   §10 absorbe.
+   §10 absorbe. **Seule exception : le programme vide** (§9.3) tourne sans ASLR (le lanceur de
+   `bench/` le coupe par `personality(ADDR_NO_RANDOMIZE)`, comme `setarch -R`). Il n'a pas de
+   boucle chaude dont la disposition biaiserait le temps, et l'ASLR fait varier le pic de RSS d'un
+   programme de 2 Mio de 100 à 170 Kio d'une exécution à l'autre, sans GC (pages de la pile, du
+   binaire et des bibliothèques touchées selon les adresses tirées) ; sans ASLR, ce pic est exact
+   pour C, Rust et Zig. Le JSON des résultats le note (`"no_aslr": true`).
 4. **Archivage** : chaque temps brut, la graine du tirage, les versions des toolchains et des
    bibliothèques du système, la description de la machine (§9.2) et le SHA-256 vérifié vont dans
    `results/ALGO/results-TABLE-cpuN.{md,json}`, commités avec le code. Chaque bench efface d'abord
@@ -491,7 +536,7 @@ Pour chaque tableau de chaque algorithme :
 | Temps CPU | Temps utilisateur et système de tous les threads. Il n'est pas le temps écoulé : il montre le coût du parallélisme. |
 | Mémoire | Pic de RSS du processus mesuré (`ru_maxrss` du processus attendu), pas d'un arbre de processus, runtime compris. Publiée seule sans classement : les programmes sont optimisés pour la vitesse, pas pour la mémoire ; de plus, un ramasse-miettes échange de la mémoire contre du temps, et la mémoire ne compte que pondérée par le temps (la mémoire × temps). |
 | Mémoire × temps | Temps réel × mémoire de chaque manche, en Mio·s, les deux pris dans la même exécution ; la médiane des manches. C'est la mémoire occupée pendant le temps où elle l'est, ce que facture un hébergement à la durée : deux fois moins de mémoire pour deux fois plus de temps donne autant. C'est le **classement principal** : classé et noté comme le temps (§10), avec son propre score, jamais mélangé au score du temps. |
-| Programme vide | Un programme qui ne fait que sortir, dans chaque langage, compilé et mesuré comme les autres avec les threads du tableau : la part fixe de chaque mesure (démarrage du runtime, chargement, JIT, sortie). Publié dans chaque mesure, sans classement. |
+| Programme vide | Un programme qui ne fait que sortir, dans chaque langage, compilé et mesuré comme les autres avec les threads du tableau : la part fixe de chaque mesure (démarrage du runtime, chargement, JIT, sortie). Publié dans chaque mesure, sans classement. Mesuré sans ASLR (§9.1, point 3), pour que sa mémoire soit exacte. |
 | Part des bibliothèques étrangères | Part du temps CPU passée dans des bibliothèques écrites dans un autre langage que le programme (`make foreign`, avec `perf`). L'allocateur de la libc et le runtime du langage n'en font pas partie. |
 
 ### 9.4 Ce qui n'est pas mesuré
@@ -663,8 +708,8 @@ Un **programme** doit :
 
 - respecter les §4 à §6 de son tableau ;
 - passer `make check ALGO=…` à `args.txt` et à toutes les tailles de mesure ;
-- en opt, être plus rapide que le meilleur single ou multi de son langage, sinon être
-  retravaillé, ou le recopier si aucune famille ne gagne 3 % (§5.4) ;
+- en opt, avoir une mémoire × temps plus basse que le meilleur single ou multi de son langage,
+  sinon être retravaillé, ou le recopier si aucune famille ne gagne 3 % de mémoire × temps (§5.4) ;
 - en écosystème, utiliser une bibliothèque du §6.4, un programme par bibliothèque quand la case en
   garde plusieurs ;
 - être relu (§8).

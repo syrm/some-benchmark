@@ -3,6 +3,7 @@ package proc
 import (
 	"bytes"
 	"os"
+	"strings"
 	"testing"
 	"time"
 )
@@ -62,27 +63,27 @@ func TestMeasureLauncher(t *testing.T) {
 		t.Fatal(err)
 	}
 	var out bytes.Buffer
-	if s := Measure([]string{"sh", "-c", "cat; exit 3"}, "proc.go", &out, 0, nil, launch); s.Code != 3 || out.Len() == 0 {
+	if s := Measure([]string{"sh", "-c", "cat; exit 3"}, "proc.go", &out, 0, nil, launch, false); s.Code != 3 || out.Len() == 0 {
 		t.Errorf("exit status %d, %d bytes", s.Code, out.Len())
 	}
-	if s := Measure([]string{"sh", "-c", "kill -9 $$"}, "/dev/null", nil, 0, nil, launch); s.Code != 128+9 {
+	if s := Measure([]string{"sh", "-c", "kill -9 $$"}, "/dev/null", nil, 0, nil, launch, false); s.Code != 128+9 {
 		t.Errorf("killed: exit status %d, want %d", s.Code, 128+9)
 	}
-	if s := Measure([]string{"no-such-program-here"}, "/dev/null", nil, 0, nil, launch); s.Code != NotFound {
+	if s := Measure([]string{"no-such-program-here"}, "/dev/null", nil, 0, nil, launch, false); s.Code != NotFound {
 		t.Errorf("exit status %d, want %d", s.Code, NotFound)
 	}
 	start := time.Now()
-	if s := Measure([]string{"sh", "-c", "sleep 5 & wait"}, "/dev/null", nil, 200*time.Millisecond, nil, launch); s.Code != TimedOut || time.Since(start) > 3*time.Second {
+	if s := Measure([]string{"sh", "-c", "sleep 5 & wait"}, "/dev/null", nil, 200*time.Millisecond, nil, launch, false); s.Code != TimedOut || time.Since(start) > 3*time.Second {
 		t.Errorf("time limit: exit status %d after %v", s.Code, time.Since(start))
 	}
 	// A small program: its own few pages, not the test binary's resident set.
-	small := Measure([]string{"true"}, "/dev/null", nil, 0, nil, launch)
-	direct := Measure([]string{"true"}, "/dev/null", nil, 0, nil, "")
+	small := Measure([]string{"true"}, "/dev/null", nil, 0, nil, launch, false)
+	direct := Measure([]string{"true"}, "/dev/null", nil, 0, nil, "", false)
 	if small.Code != 0 || small.MaxRSS <= 0 || small.MaxRSS >= direct.MaxRSS {
 		t.Errorf("true: peak %d KiB through the launcher, want under the %d KiB of a start by Go", small.MaxRSS>>10, direct.MaxRSS>>10)
 	}
 	// A program that touches 64 MiB: counted.
-	big := Measure([]string{"dd", "if=/dev/zero", "of=/dev/null", "bs=64M", "count=1"}, "/dev/null", nil, 0, nil, launch)
+	big := Measure([]string{"dd", "if=/dev/zero", "of=/dev/null", "bs=64M", "count=1"}, "/dev/null", nil, 0, nil, launch, false)
 	if big.Code != 0 || big.MaxRSS < 60<<20 || big.User+big.Sys <= 0 {
 		t.Errorf("dd: peak %d KiB, CPU %v, want over 60 MiB", big.MaxRSS>>10, big.User+big.Sys)
 	}
@@ -96,10 +97,39 @@ func TestLauncherFloor(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if s := Measure([]string{"no-such-program-here"}, "/dev/null", nil, 0, nil, launch); s.Code != NotFound || s.MaxRSS > 256<<10 {
+	if s := Measure([]string{"no-such-program-here"}, "/dev/null", nil, 0, nil, launch, false); s.Code != NotFound || s.MaxRSS > 256<<10 {
 		t.Errorf("exit status %d, peak %d KiB; want %d and at most 256 KiB", s.Code, s.MaxRSS>>10, NotFound)
 	}
 	if fi, err := os.Stat(launch); err != nil || fi.Size() > 64<<10 {
 		t.Errorf("launcher: %v, %d bytes", err, fi.Size())
+	}
+}
+
+// launch -R (Measure with noASLR): the stack of the program is at the same address at every run;
+// without it, address space randomization moves it (SPEC §9.1, point 3).
+func TestLauncherNoASLR(t *testing.T) {
+	if b, err := os.ReadFile("/proc/sys/kernel/randomize_va_space"); err != nil || strings.TrimSpace(string(b)) == "0" {
+		t.Skip("address space randomization is off on this machine")
+	}
+	launch, err := Launcher(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	stacks := func(noASLR bool) map[string]bool {
+		seen := map[string]bool{}
+		for range 8 {
+			var out bytes.Buffer
+			if s := Measure([]string{"grep", "-F", "[stack]", "/proc/self/maps"}, "/dev/null", &out, 0, nil, launch, noASLR); s.Code != 0 {
+				t.Fatalf("grep: exit status %d", s.Code)
+			}
+			seen[out.String()] = true
+		}
+		return seen
+	}
+	if n := len(stacks(true)); n != 1 {
+		t.Errorf("with -R: %d stack addresses over 8 runs, want 1", n)
+	}
+	if n := len(stacks(false)); n < 2 {
+		t.Errorf("without -R: %d stack address over 8 runs, want several", n)
 	}
 }

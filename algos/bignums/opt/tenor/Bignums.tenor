@@ -1,6 +1,6 @@
 // bignums, opt (SPEC.md §5.4 and annex A.1): the single's arithmetic and computations, with one
 // feature of §5.4, family 1 (standard threads): the four computations of a round are independent
-// and run on min(T, 4) threads, the calling one included, created for the round: thread t takes
+// and run on min(T, 2) threads, the calling one included, created for the round: thread t takes
 // computations t, t + T... in the order fibonacci, factorial, sqrt(2), e. The split is fixed:
 // an atomic counter (AtomicInt64) slowed the arithmetic down by 40 % (see JOURNAL.md, opt table).
 // The rounds run one after the other. T = BENCH_CPU, else the number of logical processors. The
@@ -392,8 +392,8 @@ public class Bignums {
     public static void main(String[] args) throws InterruptedException {
         int32 r = args.length > 0 ? Numbers.parseInt32(args[0]) : 1;
         int32 threads = threads();
-        if (threads > 4) {
-            threads = 4;
+        if (threads > 2) { // at most 2 threads: fibonacci, the longest, sets the pace and the other three fit on the second; a third gained no time and cost memory (JOURNAL.md)
+            threads = 2;
         }
         Line[] last = new Line[0];
         uint64 digits = 0;

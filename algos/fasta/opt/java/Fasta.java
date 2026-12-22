@@ -1,10 +1,10 @@
 // fasta, opt table (SPEC.md §5.4, annex A.4): the single program's algorithm and output (one
 // generator stepped once per nucleotide in output order, a linear search in the cumulative
 // probabilities), with standard threads in a free split (family 1). The random sequences go by
-// blocks of 16384 lines of 60, in a pipeline whose three stages run at once: one task draws block
+// blocks of 1024 lines of 60, in a pipeline whose three stages run at once: one task draws block
 // k+1, the main thread writes block k-1 in one write through the BufferedOutputStream of the
 // default size, and every thread that is free chooses the nucleotides of block k, taking the next
-// run of 256 lines from an AtomicInteger. The generator, sequential, sets the pace; in the multi
+// run of 128 lines from an AtomicInteger. The generator, sequential, sets the pace; in the multi
 // program the search and the write wait for it, here they run beside it. The tasks of each block
 // go to a fixed pool of BENCH_CPU - 1 threads (ExecutorService), created once, and the main thread
 // searches beside them: at most BENCH_CPU threads; with one, the stages run in turn on the main
@@ -31,8 +31,9 @@ public final class Fasta {
     static final int IA = 3877;
     static final int IC = 29573;
     static final int LINE = 60;
-    static final int BLOCK = 16384 * LINE;
-    static final int RUN_LINES = 256;
+    // Blocks of 1024 lines: the pipeline buffers stay near 1 MiB, the opt table being judged on memory × time (SPEC §5.4).
+    static final int BLOCK = 1024 * LINE;
+    static final int RUN_LINES = 128;
 
     static final byte[] ALU = ("GGCCGGGCGCGGTGGCTCACGCCTGTAATCCCAGCACTTTGG"
         + "GAGGCCGAGGCGGGCGGATCACCTGAGGTCAGGAGTTCGAGA"

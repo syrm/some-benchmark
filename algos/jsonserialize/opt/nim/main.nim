@@ -17,6 +17,7 @@
 # time on the bench machine, JOURNAL.md). The threads reach the tree through pointers only, and no
 # two threads touch a node at the same time. Family 7: the node type is {.acyclic.} (a tree has no
 # cycle), so ORC never takes a node as a cycle candidate.
+# Family 8 (early release): the text of the previous round is freed before the next tree is built.
 import std/[cpuinfo, os, strutils, typedthreads]
 
 type
@@ -242,6 +243,7 @@ proc main() =
   var bytes = 0
   var last = ""
   for r in 0 ..< 10:
+    last = "" # the previous text, freed before the next tree is built
     var text = round(n, t)
     bytes += text.len
     last = move(text)

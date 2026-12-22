@@ -1,6 +1,6 @@
 // bignums, opt (SPEC.md, §5.4 and annex A.1): the single program, plus family 1 (standard threads,
 // free split). The rounds run one after the other; inside a round, its four independent
-// computations are taken one by one, longest first, from an atomic counter by min(BENCH_CPU, 4)
+// computations are taken one by one, longest first, from an atomic counter by min(BENCH_CPU, 2)
 // threads (std::thread::scope, the main thread included), each with its own integers.
 // The computations, on multiprecision naturals, each converted to decimal text: 6000! (f = f * k for
 // k = 2..6000), fib(100000) (a = a + b, then a and b swapped), sqrt(2) to 1000 decimals
@@ -267,7 +267,7 @@ fn threads() -> usize {
 
 fn main() {
     let r: u32 = std::env::args().nth(1).and_then(|a| a.parse().ok()).unwrap_or(1);
-    let threads = threads().min(TASKS.len());
+    let threads = threads().min(2); // at most 2 threads: fibonacci, the longest, sets the pace and the other three fit on the second; a third gained no time and cost memory (JOURNAL.md)
     let mut last: [(String, usize); 4] = Default::default();
     let mut digits = 0;
     for _ in 0..r {

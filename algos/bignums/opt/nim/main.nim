@@ -1,6 +1,6 @@
 # bignums, opt (SPEC.md, §5.4 and annex A.1): the single program, plus family 1 (standard threads,
 # free split). The rounds run one after the other; inside a round, its four independent
-# computations are taken one by one, longest first, from an atomic counter by min(BENCH_CPU, 4)
+# computations are taken one by one, longest first, from an atomic counter by min(BENCH_CPU, 2)
 # threads (std/typedthreads, the main thread included), each with its own integers.
 # The computations, on multiprecision naturals, each converted to decimal text: 6000! (f = f * k for
 # k = 2..6000), fib(100000) (a = a + b, then a and b swapped), sqrt(2) to 1000 decimals
@@ -215,7 +215,7 @@ proc threads(): int =
 
 proc main() =
   let r = if paramCount() > 0: parseInt(paramStr(1)) else: 1
-  let spawned = min(threads(), 4) - 1
+  let spawned = min(threads(), 2) - 1  # at most 2 threads: fibonacci, the longest, sets the pace and the other three fit on the second; a third gained no time and cost memory (JOURNAL.md)
   var helpers: array[3, Thread[ptr Round]] # a Thread is reusable once joined
   var round: Round
   var digits = 0

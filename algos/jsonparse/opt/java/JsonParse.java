@@ -1,11 +1,14 @@
-// jsonparse, opt table (SPEC.md §5.4, annex A.5): a copy of the single program, as §5.4
-// allows when no family gains 3 %; the trials and their measurements are in JOURNAL.md. The
-// walk of the records split into BENCH_CPU blocks, each on its own thread of a fixed pool
-// (family 1), took 0.990 × the single's time on the bench machine: the parse, sequential,
+// jsonparse, opt table (SPEC.md §5.4, annex A.5): the single program with one family of §5.4,
+// family 8 (early release): the tree is let go once walked, so that the garbage collector may
+// take it back while the next one is parsed. In the single, the variable keeps it until its next
+// assignment: main runs in the interpreter or a first-tier JIT, where a local holds its object
+// until then, so two trees live during each parse. The other families, tried (JOURNAL.md, opt
+// table): the walk of the records split into BENCH_CPU blocks, each on its own thread of a fixed
+// pool (family 1), took 0.990 × the single's time on the bench machine: the parse, sequential,
 // takes most of the time, and the rounds may not run in parallel (§5.4). Splitting the parse
-// itself would need an extra pass over the text to find where the records start, which is
-// more work. Java has no standard arena (family 7), and the -XX options are runtime tuning,
-// which §5.4 forbids. The single's description follows.
+// itself would need an extra pass over the text to find where the records start, which is more
+// work. Java has no standard arena (family 7), and the -XX options are runtime tuning, which
+// §5.4 forbids. The single's description follows.
 //
 // jsonparse, table single (SPEC.md, annex A.5), Java, no library. The program writes the document of
 // n records itself as compact JSON (members in alphabetical order, every string through an escaping
@@ -482,6 +485,7 @@ public final class JsonParse {
         for (int round = 0; round < 10; round++) {
             Node tree = parse(text);
             c.visit(tree);
+            tree = null; // family 8: the tree, collectable before the next one is parsed
         }
         System.out.println("bytes=" + 10L * text.length // the bytes of the 10 analyses
                 + " objects=" + c.objects + " arrays=" + c.arrays + " strings=" + c.strings + " stringBytes=" + c.stringBytes

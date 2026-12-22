@@ -1,11 +1,17 @@
 // launch: runs a measured program for bench (proc.Measure) and reports its resources.
 //
-//   launch PROGRAM [ARG...]
+//   launch [-R] PROGRAM [ARG...]
 //
 // It creates the program by a real fork(), runs it with the standard input, output and
 // environment it was given (PROGRAM is looked up in PATH when it has no slash), waits for it with
 // wait4() and writes on file descriptor 3 one line "STATUS UTIME_US STIME_US MAXRSS_KB": the wait
 // status and the rusage of the program. A program that cannot be run exits with status 127.
+//
+// -R turns off address space randomization for the program, as setarch -R does: personality with
+// ADDR_NO_RANDOMIZE in the child, before the exec, so that the stack, the heap and the mappings
+// land at the same addresses at every run. Its peak resident set then no longer varies with them
+// (about 100 to 170 KiB on a program of 2 MiB): bench uses it for the empty program only (SPEC
+// §9.1, point 3).
 //
 // Why not let bench (Go) start the program itself: Go starts a process by vfork (CLONE_VM), and
 // Linux then counts in its ru_maxrss the peak resident set of the parent, bench, at the exec (about
@@ -86,9 +92,11 @@ fn micro(t: linux.timeval) i64 {
 
 pub fn main(init: std.process.Init.Minimal) u8 {
     const args = init.args.vector;
-    if (args.len < 2) return fail("usage: launch PROGRAM [ARG...]\n");
-    // The argument vector the kernel gave, ended by a null pointer: the program's starts at 1.
-    const argv: Argv = @ptrCast(args.ptr + 1);
+    const fixed = args.len >= 2 and std.mem.eql(u8, std.mem.span(args[1]), "-R");
+    const first: usize = if (fixed) 2 else 1;
+    if (args.len < first + 1) return fail("usage: launch [-R] PROGRAM [ARG...]\n");
+    // The argument vector the kernel gave, ended by a null pointer: the program's starts at first.
+    const argv: Argv = @ptrCast(args.ptr + first);
     const env: Argv = init.environ.block.slice.ptr;
 
     // The report goes to fd 3, which the program does not inherit.
@@ -97,6 +105,13 @@ pub fn main(init: std.process.Init.Minimal) u8 {
     const pid = linux.fork();
     if (linux.errno(pid) != .SUCCESS) return fail("launch: fork failed\n");
     if (pid == 0) {
+        if (fixed) {
+            // The current persona (0xffffffff only reads it), with ADDR_NO_RANDOMIZE added; kept
+            // across the exec. A failure leaves the randomization on: the program runs anyway.
+            const ADDR_NO_RANDOMIZE = 0x0040000;
+            const persona = linux.syscall1(.personality, 0xffffffff);
+            if (linux.errno(persona) == .SUCCESS) _ = linux.syscall1(.personality, persona | ADDR_NO_RANDOMIZE);
+        }
         exec(argv, env);
         linux.exit_group(127);
     }

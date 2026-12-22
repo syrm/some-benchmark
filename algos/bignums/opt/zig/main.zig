@@ -1,6 +1,6 @@
 // bignums, opt (SPEC.md, §5.4 and annex A.1): the single program, plus family 1 (standard threads,
 // free split). The rounds run one after the other; inside a round, its four independent
-// computations are taken one by one, longest first, from an atomic counter by min(BENCH_CPU, 4)
+// computations are taken one by one, longest first, from an atomic counter by min(BENCH_CPU, 2)
 // threads (std.Thread, the main thread included), each with its own integers.
 // The computations, on multiprecision naturals, each converted to decimal text: 6000! (f = f * k for
 // k = 2..6000), fib(100000) (a = a + b, then a and b swapped), sqrt(2) to 1000 decimals
@@ -318,7 +318,8 @@ pub fn main(init: std.process.Init) !void {
     const args = try init.minimal.args.toSlice(init.arena.allocator());
     const r = if (args.len > 1) std.fmt.parseInt(usize, args[1], 10) catch 1 else 1;
     var helpers: [tasks.len - 1]std.Thread = undefined;
-    const spawned = helpers[0 .. @min(threads(init.environ_map), tasks.len) - 1];
+    // at most 2 threads: fibonacci, the longest, sets the pace and the other three fit on the second; a third gained no time and cost memory (JOURNAL.md).
+    const spawned = helpers[0 .. @min(threads(init.environ_map), 2) - 1];
     var last: [tasks.len]Line = @splat(.{ .text = &.{}, .digits = 0 });
     var digits: usize = 0;
     for (0..r) |_| {

@@ -1,9 +1,9 @@
 // fasta, opt table (SPEC.md §5.4, annex A.4): the single program's algorithm and output (one
 // generator stepped once per nucleotide in output order, a linear search in the cumulative
 // probabilities), with standard threads in a free split (family 1). The random sequences go by
-// blocks of 16384 lines of 60, in a pipeline whose three stages run at once: one thread draws block
+// blocks of 1024 lines of 60, in a pipeline whose three stages run at once: one thread draws block
 // k+1, the main thread writes block k-1, and every thread that is free chooses the nucleotides of
-// block k, taking the next 256 lines from a shared iterator. The generator, sequential, sets the
+// block k, taking the next 128 lines from a shared iterator. The generator, sequential, sets the
 // pace; in the multi program the search and the write wait for it, here they run beside it. At
 // most BENCH_CPU threads, created then joined for each block; with one, the stages run in turn on
 // the main thread. The ALU repeat stays on the main thread, line by line.
@@ -17,8 +17,9 @@ const IM: u32 = 139968;
 const IA: u32 = 3877;
 const IC: u32 = 29573;
 const LINE: usize = 60;
-const BLOCK: usize = 16384 * LINE;
-const RUN_LINES: usize = 256;
+// Blocks of 1024 lines: the pipeline buffers stay near 1 MiB, the opt table being judged on memory × time (SPEC §5.4).
+const BLOCK: usize = 1024 * LINE;
+const RUN_LINES: usize = 128;
 
 const ALU: &[u8] = b"GGCCGGGCGCGGTGGCTCACGCCTGTAATCCCAGCACTTTGG\
 GAGGCCGAGGCGGGCGGATCACCTGAGGTCAGGAGTTCGAGA\

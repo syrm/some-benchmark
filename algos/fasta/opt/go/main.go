@@ -1,9 +1,9 @@
 // fasta, opt table (SPEC.md §5.4, annex A.4): the single program's algorithm and output (one
 // generator stepped once per nucleotide in output order, a linear search in the cumulative
 // probabilities), with goroutines in a free split (family 1). The random sequences go by blocks of
-// 16384 lines of 60, in a pipeline whose three stages run at once: one goroutine draws block k+1,
+// 1024 lines of 60, in a pipeline whose three stages run at once: one goroutine draws block k+1,
 // the main goroutine writes block k-1 in one Write through the bufio.Writer of the default size, and
-// every goroutine that is free chooses the nucleotides of block k, taking the next run of 256 lines
+// every goroutine that is free chooses the nucleotides of block k, taking the next run of 128 lines
 // from an atomic counter. The generator, sequential, sets the pace; in the multi program the search
 // and the write wait for it, here they run beside it. At most BENCH_CPU goroutines, started then
 // awaited with a sync.WaitGroup for each block; with one, the stages run in turn on the main
@@ -26,8 +26,9 @@ const (
 	IA        = 3877
 	IC        = 29573
 	LINE      = 60
-	BLOCK     = 16384 * LINE
-	RUN_LINES = 256
+	// Blocks of 1024 lines: the pipeline buffers stay near 1 MiB, the opt table being judged on memory × time (SPEC §5.4).
+	BLOCK     = 1024 * LINE
+	RUN_LINES = 128
 )
 
 const ALU = "GGCCGGGCGCGGTGGCTCACGCCTGTAATCCCAGCACTTTGG" +

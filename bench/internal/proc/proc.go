@@ -117,8 +117,9 @@ type Sample struct {
 // wall time from the start of the process to its end, its user and system CPU time and its peak
 // resident set (the rusage of the waited process: SPEC §9.3). With a launcher (Launcher), the
 // program is started by it (launcher/launch.zig) and these are the rusage it reports, so that the peak resident set is
-// the program's and not bench's; without one, those of the process Go starts.
-func Measure(argv []string, stdin string, stdout io.Writer, timeout time.Duration, env []string, launcher string) Sample {
+// the program's and not bench's; without one, those of the process Go starts. noASLR (with a
+// launcher only) runs the program without address space randomization (launch -R).
+func Measure(argv []string, stdin string, stdout io.Writer, timeout time.Duration, env []string, launcher string, noASLR bool) Sample {
 	in, err := os.Open(stdin)
 	if err != nil {
 		return Sample{Code: 1}
@@ -136,7 +137,11 @@ func Measure(argv []string, stdin string, stdout io.Writer, timeout time.Duratio
 			return Sample{Code: 1}
 		}
 		defer report.Close()
-		argv = append([]string{launcher}, argv...)
+		prefix := []string{launcher}
+		if noASLR {
+			prefix = append(prefix, "-R")
+		}
+		argv = append(prefix, argv...)
 	}
 	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
 	cmd.Stdin, cmd.Stdout, cmd.Env = in, stdout, env

@@ -4,14 +4,14 @@
 // arrays: Vec of nodes, every list born empty), writes it with the hand-written recursive
 // serializer into a Vec<u8> born empty (strings escaped by hand, numbers through the standard
 // library's Display), then frees the tree. Prints the bytes of the 10 texts and the CRC-32 (IEEE,
-// hand-written on a 256-entry table) of the last one. The previous round's text is freed before
-// building the next round (§4.6).
-// One feature of §5.4, family 1, inside each round, with BENCH_CPU std::thread::scope threads and
+// hand-written on a 256-entry table) of the last one.
+// Features of §5.4. Family 1, inside each round, with BENCH_CPU std::thread::scope threads and
 // contiguous blocks of records: the generator runs on the main thread, in order, and keeps its
 // draws (as fasta's multi does); each thread builds one block of records from them, appended in
 // order to the records array. The serializer splits an array of at least PAR_MIN elements into
 // blocks, each written by its own thread into its own buffer, appended in order to the text. The
 // records are freed by the threads in the blocks they were built in.
+// Family 8 (early release): the text of the previous round is freed before the next tree is built.
 use std::io::Write;
 
 /// The smallest array whose elements are written and freed by several threads.
@@ -262,7 +262,7 @@ fn main() {
     let mut bytes = 0;
     let mut last = Vec::new();
     for _ in 0..10 {
-        drop(last);
+        drop(last); // the previous text, freed before the next tree is built (family 8)
         let tree = build(n, t);
         let mut text = Vec::new();
         write(&mut text, &tree, t);

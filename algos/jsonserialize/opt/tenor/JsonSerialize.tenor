@@ -1,10 +1,12 @@
 // jsonserialize, table opt (SPEC.md §5.4 and annex A.6), Tenor, no library. The single's algorithm
-// and tree, with one feature of §5.4, family 7 (regions): each round's tree is allocated in a region
+// and tree, with two features of §5.4. Family 7 (regions): each round's tree is allocated in a region
 // opened for the round (new<region(r)>) and released as a whole once written, instead of being left
 // to the garbage collector; the strings of the nodes stay in the heap. A list of the tree (members
 // of an object, items of an array) is the single's list born empty, in the region: an array that
 // doubles when full (as ArrayList and Rust's Vec), since an ArrayList keeps its array in the heap,
-// which may not hold regional nodes. The single's description follows.
+// which may not hold regional nodes. Family 8 (early release): the text of the previous
+// round is let go before the next tree is built, so that the garbage collector may take it back.
+// The single's description follows.
 //
 // jsonserialize, table single (SPEC.md, annex A.6), Tenor, no library. 10 times: builds the document
 // of n records (generator from state 42) as a tree of nodes allocated one by one (a base class with
@@ -339,6 +341,7 @@ public class JsonSerialize {
         uint64 bytes = 0;
         Bytes last = new Bytes();
         for (int32 round = 0; round < 10; round = round + 1) {
+            last = new Bytes(); // the previous text, collectable before the next tree is built
             Bytes text = new Bytes();
             region (tree, regionBytes(n)) {
                 write(text, build(region tree, n));

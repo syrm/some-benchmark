@@ -1,6 +1,7 @@
-// pidigits, opt (SPEC.md, §5.4 and annex A.10): a copy of the single program. The spigot is
-// sequential, each term needing the previous one, and no family of §5.4 is expected to win 3 % on
-// it: see JOURNAL.md, opt table. The single's description follows.
+// pidigits, opt (SPEC.md, §5.4 and annex A.10): the single program with mulFrom forced
+// inline by inline fn (family 4), as in rust-opt (JOURNAL.md, pidigits). The spigot is
+// sequential, each term needing the previous one. If forcing the inlining does not gain 3 %,
+// this program goes back to a copy of the single. The single's description follows.
 //
 // pidigits, single (SPEC.md, annex A.10): Gibbons' spigot on multiprecision integers. For each term
 // k: acc = (acc + 2 * num) * (2k + 1), den = den * (2k + 1), num = num * k; when num <= acc, two
@@ -115,7 +116,7 @@ const Big = struct {
     }
 
     /// x = a * m, a >= 0, x other than a: one pass, 64-bit carry.
-    fn mulFrom(x: *Big, a: *const Big, m: u32) void {
+    inline fn mulFrom(x: *Big, a: *const Big, m: u32) void {
         x.reserve(a.n);
         x.n = a.n;
         var carry: u64 = 0;

@@ -94,10 +94,10 @@ func (s *session) tableRuns(table string) ([]suite.Run, error) {
 }
 
 // witnesses are, for the programs opt of a table, every langage pur single and multi program of
-// their languages (SPEC §5.4, "Jamais plus lent"): an opt program must beat the fastest of them by 3 %
-// at least, measured together, in the same rounds and on the opt size. They are measured whatever
-// FILTER keeps, published with the table and never ranked in it: in the results of opt, a
-// witness is a label without the suffix -opt.
+// their languages (SPEC §5.4, "Jamais moins bien en mémoire × temps"): an opt program must beat the
+// best of them in memory × time by 3 % at least, measured together, in the same rounds and on the
+// opt size. They are measured whatever FILTER keeps, published with the table and never ranked in
+// it: in the results of opt, a witness is a label without the suffix -opt.
 func (s *session) witnesses(opt []suite.Run) ([]suite.Run, error) {
 	langs := map[string]bool{}
 	for _, r := range opt {

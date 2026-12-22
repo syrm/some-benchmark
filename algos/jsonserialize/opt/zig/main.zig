@@ -5,7 +5,7 @@
 // with the hand-written recursive serializer into an ArrayList(u8) born empty (strings escaped by
 // hand, numbers through std.fmt's {d}), then frees the tree. Prints the bytes of the 10 texts and
 // the CRC-32 (IEEE, hand-written on a 256-entry table) of the last one.
-// One feature of §5.4, family 1, inside each round, with BENCH_CPU std.Threads and contiguous
+// Features of §5.4. Family 1, inside each round, with BENCH_CPU std.Threads and contiguous
 // blocks of records: the generator runs on the main thread, in order, and keeps its draws (as
 // fasta's multi does); each thread builds one block of records from them, appended in order to the
 // records array. The serializer splits an array of at least par_min elements into blocks, each
@@ -280,11 +280,12 @@ pub fn main(init: std.process.Init.Minimal) !void {
     var last: std.ArrayList(u8) = .empty;
     defer last.deinit(gpa);
     for (0..10) |_| {
+        last.deinit(gpa); // the previous text, freed before the next tree is built
+        last = .empty;
         const tree = try build(n, t);
         var text: std.ArrayList(u8) = .empty;
         try write(&text, tree, t);
         bytes += text.items.len;
-        last.deinit(gpa);
         last = text;
         tree.free(t);
     }

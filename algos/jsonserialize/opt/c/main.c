@@ -6,12 +6,13 @@
  * escaped by hand, numbers through snprintf: %lld, and %.17g for the floats), then frees the tree.
  * Prints the bytes of the 10 texts and the CRC-32 (IEEE, hand-written on a 256-entry table) of the
  * last one.
- * One feature of §5.4, family 1, inside each round, with BENCH_CPU pthreads and contiguous blocks
+ * Features of §5.4. Family 1, inside each round, with BENCH_CPU pthreads and contiguous blocks
  * of records: the generator runs on the main thread, in order, and keeps its draws (as fasta's
  * multi does); each thread builds one block of records from them, appended in order to the
  * records array. The serializer splits an array of at least PAR_MIN elements into blocks, each
  * written by its own thread into its own buffer, appended in order to the text. The records are
- * freed by the threads in the blocks they were built in. */
+ * freed by the threads in the blocks they were built in.
+ * Family 8 (early release): the text of the previous round is freed before the next tree is built. */
 #include <inttypes.h>
 #include <pthread.h>
 #include <stdio.h>
@@ -319,11 +320,12 @@ int main(int argc, char **argv) {
     size_t bytes = 0;
     Buffer last = {0};
     for (int round = 0; round < 10; round++) {
+        free(last.p); /* the previous text, freed before the next tree is built */
+        last = (Buffer){0};
         Node *tree = build(n, t);
         Buffer text = {0};
         serialize(&text, tree, t);
         bytes += text.len;
-        free(last.p);
         last = text;
         release(tree, t);
     }

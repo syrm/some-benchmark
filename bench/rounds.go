@@ -23,7 +23,10 @@ import (
 // output written to a file in memory (tmpfs), whose SHA-256 is checked after the run, out of the
 // measured time: a single wrong output, failure or run over MAX_TIME leaves the program out of the
 // table. The size of the environment changes at each run (BENCH_PAD, 0 to maxPad bytes) and address
-// space randomization stays on, so that the layout of the stack and code is noise, not a bias.
+// space randomization stays on, so that the layout of the stack and code is noise, not a bias. The
+// empty program runs without randomization (launch -R): no hot loop for the layout to bias, and its
+// peak resident set, the fixed part of every measurement, is then exact rather than moved by 100 to
+// 170 KiB from run to run.
 
 // maxPad is the largest padding of the environment, in bytes.
 const maxPad = 4096
@@ -42,7 +45,8 @@ type measurement struct {
 	Out      string // directory of the outputs
 	Results  []*programRuns
 	Table    string       // the table measured
-	OptCheck []optVerdict // of the opt table: the rule "Jamais plus lent" (optCheck)
+	NoASLR   bool         // runs without address space randomization: the empty program only (SPEC §9.1, point 3)
+	OptCheck []optVerdict // of the opt table: the rule "Jamais moins bien en mémoire × temps" (optCheck)
 	slow     []string
 	failed   []string
 }
@@ -60,7 +64,7 @@ type runSample struct {
 
 // rounds measures the programs t admitted, on the workload w.
 func (s *session) rounds(w workload, t *trial, tmp string) (*measurement, error) {
-	m := &measurement{Seed: s.seed, Rounds: s.nRounds, Warmup: 1, Start: time.Now().UTC()}
+	m := &measurement{Seed: s.seed, Rounds: s.nRounds, Warmup: 1, Start: time.Now().UTC(), NoASLR: s.algo.Name == startupAlgo}
 	if s.smoke {
 		m.Warmup = 0
 	}
@@ -106,7 +110,7 @@ func (s *session) rounds(w workload, t *trial, tmp string) (*measurement, error)
 			if err != nil {
 				return nil, err
 			}
-			sample := proc.Measure(append(append([]string{}, s.prefix...), p.run.Argv(w.args)...), w.input, out, limit, env, launcher)
+			sample := proc.Measure(append(append([]string{}, s.prefix...), p.run.Argv(w.args)...), w.input, out, limit, env, launcher, m.NoASLR)
 			out.Close()
 			reason := ""
 			switch {
@@ -236,6 +240,7 @@ func (m *measurement) writeJSON(path string) error {
 			Rounds    int          `json:"rounds"`
 			Warmup    int          `json:"warmup"`
 			MaxPad    int          `json:"env_pad_max"`
+			NoASLR    bool         `json:"no_aslr,omitempty"`
 			Start     string       `json:"start_time"`
 			Witnesses []string     `json:"witnesses,omitempty"`
 			OptCheck  []optVerdict `json:"opt_check,omitempty"`
@@ -245,6 +250,7 @@ func (m *measurement) writeJSON(path string) error {
 	}{Schema: 2, Primary: "time_wall_clock", Results: []result{}}
 	doc.Metadata.Tool, doc.Metadata.Rules, doc.Metadata.Seed = "bench", measureRules, m.Seed
 	doc.Metadata.Rounds, doc.Metadata.Warmup, doc.Metadata.MaxPad = m.Rounds, m.Warmup, maxPad
+	doc.Metadata.NoASLR = m.NoASLR
 	doc.Metadata.Start = m.Start.Format(time.RFC3339)
 	doc.Metadata.OptCheck = m.OptCheck
 	for _, p := range m.Results {
