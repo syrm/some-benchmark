@@ -4,7 +4,8 @@
 // arrays: Vec of nodes, every list born empty), writes it with the hand-written recursive
 // serializer into a Vec<u8> born empty (strings escaped by hand, numbers through the standard
 // library's Display), then frees the tree. Prints the bytes of the 10 texts and the CRC-32 (IEEE,
-// hand-written on a 256-entry table) of the last one.
+// hand-written on a 256-entry table) of the last one. The previous round's text is freed before
+// building the next round (§4.6).
 // One feature of §5.4, family 1, inside each round, with BENCH_CPU std::thread::scope threads and
 // contiguous blocks of records: the generator runs on the main thread, in order, and keeps its
 // draws (as fasta's multi does); each thread builds one block of records from them, appended in
@@ -261,6 +262,7 @@ fn main() {
     let mut bytes = 0;
     let mut last = Vec::new();
     for _ in 0..10 {
+        drop(last);
         let tree = build(n, t);
         let mut text = Vec::new();
         write(&mut text, &tree, t);

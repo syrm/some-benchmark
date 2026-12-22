@@ -246,6 +246,13 @@ donne), si bien que les threads libres prennent le reste quand une tâche est lo
 | pidigits | aucune : calcul séquentiel sur les entiers multiprécision écrits à la main, programme identique au single |
 | threadring, virtualthreads | pas de tableau optimisé : ce sont déjà des benchmarks de concurrence |
 
+Essai jsonserialize Rust opt : libérer le texte du tour précédent avant de construire le suivant,
+au lieu de le garder pendant la construction. Sur une VM Linux ARM64 (quota 4 CPU, `BENCH_CPU=3`),
+15 paires avec un chronomètre de 10 ms donnent une RSS médiane de 242552 à 194812 Kio et un temps
+réel de 1,033 fois celui de départ. Sur 40 paires avec un chronomètre en nanosecondes : RSS de
+246186 à 194396 Kio, temps réel de 600,3 à 609,0 ms (+1,5 %), rapport mémoire × temps de 0,776 ;
+39 paires sur 40 gagnent en mémoire × temps, 10 sur 40 en temps réel. Non porté aux autres langages.
+
 ### Portages d'un langage à l'autre
 
 Chaque optimisation gardée dans un langage a été essayée dans les autres langages qui ont la même
