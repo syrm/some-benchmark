@@ -110,7 +110,7 @@ assert(!vide.hidden, 'empty-program button with its results');
 vide.click();
 const up = [...document.querySelectorAll('#t tbody tr')].map(tr => tr.textContent).join('|');
 assert(vide.getAttribute('aria-pressed') === 'true' && !document.querySelector('#met [aria-pressed="true"]') && document.querySelector('#podh').textContent === 'Non classé' && document.querySelector('#pod').textContent.includes('part fixe') && document.querySelector('#t').classList.contains('unranked') && document.querySelectorAll('#pod .r').length === 0, 'empty program: not ranked');
-assert(up === 'C0,8 ms–1,5 Mio0,00120 Mio·s|Java45 ms–41,0 Mio1,84 Mio·s', 'empty program table: ' + up);
+assert(up === 'C0,00120 Mio·s0,8 ms–1,5 Mio|Java1,84 Mio·s45 ms–41,0 Mio', 'empty program table: ' + up);
 document.querySelector('#tbl [data-v="opt"]').click();
 assert(document.querySelector('#met [data-v="cost"]').getAttribute('aria-pressed') === 'true' && !document.querySelector('#t').classList.contains('startup'), 'back to the cost without empty-program results');
 document.querySelector('#tbl [data-v="single"]').click();

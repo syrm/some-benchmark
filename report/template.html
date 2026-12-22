@@ -730,7 +730,7 @@ function renderStartup() {
   const fmt = {wall: v => `${(1000 * v).toFixed(v < 0.01 ? 1 : 0)} ms`, cpu: v => `${(1000 * v).toFixed(v < 0.01 ? 1 : 0)} ms`,
                mem: v => `${v.toFixed(1)} Mio`, cost: v => `${fmtCost(v)} Mio·s`};
   const val = (p, met) => { const v = runsOf(p, met); return v && v.length ? median(v) : NaN; };
-  const progs = r.programs.filter(p => !p.failed).sort((a, b) => (val(a, 'wall') || Infinity) - (val(b, 'wall') || Infinity));
+  const progs = r.programs.filter(p => !p.failed).sort((a, b) => (val(a, 'cost') || Infinity) - (val(b, 'cost') || Infinity));
   const cell = (p, met) => { const v = val(p, met); return Number.isFinite(v) ? fmt[met](v).replace('.', ',').replace(' ', '&nbsp;') : '<span class="dash">–</span>'; };
   document.getElementById('title').textContent = label[0].toUpperCase() + label.slice(1);
   document.getElementById('win').innerHTML = 'Programme vide : un repère, non classé';
@@ -740,8 +740,8 @@ function renderStartup() {
   renderMethod();
   const t = document.getElementById('t');
   t.classList.add('unranked', 'startup');
-  t.innerHTML = `<thead><tr><th>Langage</th><th>Temps réel</th><th>Temps CPU</th><th>Mémoire</th><th>Mémoire × temps</th></tr></thead><tbody>` +
-    (progs.length ? progs.map(p => `<tr><td><b>${esc(langName(p.lang))}</b></td>${['wall', 'cpu', 'mem', 'cost'].map(m => `<td>${cell(p, m)}</td>`).join('')}</tr>`).join('')
+  t.innerHTML = `<thead><tr><th>Langage</th><th>Mémoire × temps</th><th>Temps réel</th><th>Temps CPU</th><th>Mémoire</th></tr></thead><tbody>` +
+    (progs.length ? progs.map(p => `<tr><td><b>${esc(langName(p.lang))}</b></td>${['cost', 'wall', 'cpu', 'mem'].map(m => `<td>${cell(p, m)}</td>`).join('')}</tr>`).join('')
       : `<tr><td colspan="5" class="dash">Aucun programme vide mesuré pour ce tableau.</td></tr>`) + '</tbody>';
   controls();
 }
