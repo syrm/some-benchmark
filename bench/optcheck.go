@@ -103,7 +103,7 @@ func (s *session) optCheck(m *measurement) []optVerdict {
 			continue
 		}
 		v.Ratio = med[label] / med[v.Witness]
-		v.Low, v.High = bootRatio(memTime[label], memTime[v.Witness], rng)
+		v.Low, v.High = bootRatio(memTime[label], memTime[v.Witness], m.PerPass, rng)
 		if v.Status == "" {
 			v.Status = "not-better"
 			if v.Ratio <= 1-optGain && v.High > 0 && v.High < 1 {
@@ -115,10 +115,11 @@ func (s *session) optCheck(m *measurement) []optVerdict {
 	return out
 }
 
-// bootRatio is the 95 % confidence interval of median(a) / median(b) by the bootstrap of §10: the
-// rounds drawn with replacement, the two programs of a round kept together. 0, 0 without rounds in
-// common.
-func bootRatio(a, b map[int]float64, rng *rand.Rand) (float64, float64) {
+// bootRatio is the 95 % confidence interval of median(a) / median(b) by the bootstrap of §10, a and
+// b by round: the rounds drawn with replacement, the two programs of a round kept together; with
+// rounds in passes of perPass rounds (round r in pass r / perPass; 0: one pass), the passes drawn
+// first, then the rounds inside each one (bootGroups). 0, 0 without rounds in common.
+func bootRatio(a, b map[int]float64, perPass int, rng *rand.Rand) (float64, float64) {
 	var rounds []int
 	for r := range a {
 		if _, ok := b[r]; ok {
@@ -129,17 +130,51 @@ func bootRatio(a, b map[int]float64, rng *rand.Rand) (float64, float64) {
 		return 0, 0
 	}
 	slices.Sort(rounds)
+	groups := passGroups(rounds, perPass)
 	ratios := make([]float64, optBoot)
-	x, y := make([]float64, len(rounds)), make([]float64, len(rounds))
+	var x, y []float64
 	for i := range ratios {
-		for k := range rounds {
-			r := rounds[rng.IntN(len(rounds))]
-			x[k], y[k] = a[r], b[r]
+		x, y = x[:0], y[:0]
+		for _, r := range bootGroups(groups, rng) {
+			x, y = append(x, a[r]), append(y, b[r])
 		}
 		ratios[i] = median(x) / median(y)
 	}
 	slices.Sort(ratios)
 	return ratios[optBoot*25/1000], ratios[optBoot*975/1000-1]
+}
+
+// passGroups splits sorted rounds by pass: round r in pass r / perPass; one group when perPass is 0.
+func passGroups(rounds []int, perPass int) [][]int {
+	if perPass <= 0 {
+		return [][]int{rounds}
+	}
+	var groups [][]int
+	for i, r := range rounds {
+		if i == 0 || r/perPass != rounds[i-1]/perPass {
+			groups = append(groups, nil)
+		}
+		groups[len(groups)-1] = append(groups[len(groups)-1], r)
+	}
+	return groups
+}
+
+// bootGroups is one resample of the rounds of groups (the passes), as many as there are rounds: a
+// pass drawn with replacement for each pass, then rounds drawn with replacement inside it, as many
+// as it has (two-stage bootstrap, Kalibera and Jones, 2013). One pass: the rounds drawn with
+// replacement, as a measurement in one pass is resampled.
+func bootGroups(groups [][]int, rng *rand.Rand) []int {
+	var out []int
+	for range groups {
+		g := groups[0]
+		if len(groups) > 1 {
+			g = groups[rng.IntN(len(groups))]
+		}
+		for range g {
+			out = append(out, g[rng.IntN(len(g))])
+		}
+	}
+	return out
 }
 
 // logOptCheck prints the verdicts and returns them as lines of the markdown of the table.

@@ -36,4 +36,18 @@ func TestTableCPU(t *testing.T) {
 			t.Errorf("%s %s: run BENCH_CPU changed to %d", tc.algo, tc.table, c.cpu)
 		}
 	}
+	// The next pass of bench, in the same process, after a single table set BENCH_CPU=1: the run
+	// keeps its BENCH_CPU, and JAVA_TOOL_OPTIONS gets its processor count once.
+	if err := c.tableCPU("fasta", "single"); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.setupCPU(); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.tableCPU("fasta", "multi"); err != nil {
+		t.Fatal(err)
+	}
+	if got := os.Getenv("JAVA_TOOL_OPTIONS"); c.cpu != 3 || os.Getenv("BENCH_CPU") != "3" || got != "-Xss1m -XX:ActiveProcessorCount=3" {
+		t.Errorf("second setupCPU: cpu %d, BENCH_CPU=%s, JAVA_TOOL_OPTIONS=%q", c.cpu, os.Getenv("BENCH_CPU"), got)
+	}
 }

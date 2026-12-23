@@ -18,12 +18,15 @@
 #                                   bench-sizes.txt); implementations slower than MAX_TIME (30 x the reference)
 #                                   are left out; the previous results of ALGO (of TABLE only, if
 #                                   given) are erased first, results go to results/ALGO/ (committed)
-#   make bench-all ALGO=fasta       make bench, then make foreign (share of libraries of other
-#                                   languages, perf) on the same algorithm and tables (TABLE)
+#   make bench-all ALGO=fasta       make bench in PASSES passes (default 3), then make foreign (share
+#                                   of libraries of other languages, perf) on the same algorithm and
+#                                   tables (TABLE)
 #   make bench-all                  the whole run: build in parallel (JOBS, default: all
-#                                   processors), quick check of every algorithm (args.txt), bench-all
-#                                   of every algorithm one after the other (progress [i/N]), then
-#                                   report; results/ is erased before the measurements (but the
+#                                   processors), quick check of every algorithm (args.txt), then PASSES
+#                                   passes (default 3, SPEC §9.1), each measuring every algorithm one
+#                                   after the other with its share of the rounds (progress [pass p/P]
+#                                   [i/N]), then make foreign of every algorithm, then report;
+#                                   results/ is erased before the measurements (but the
 #                                   profiles foreign.json, foreign-fp.json), only what changed is
 #                                   built and profiled again
 #   make bench-all FORCE=1          same, everything built and profiled again
@@ -63,7 +66,11 @@ BENCH_CPU ?= 3
 NATIVE_LANGS := tenor c rust zig nim
 # Parallel compilations of `make bench-all` without ALGO (compiling measures nothing).
 JOBS ?= $(shell nproc)
-export SMOKE FORCE LANGS FILTER BENCH_RUNS BENCH_SEED JAVA_OPTS BENCH_CPU BENCH_PIN TABLE ARGS_SINGLE ARGS_OPT MAX_TIME CALIBRATE_MS TENOR_VT_STACK_RESERVE
+# Passes of `make bench-all` (SPEC §9.1): the rounds of each table shared out between passes measured
+# at different moments of the run, every algorithm once per pass; SMOKE: one.
+PASSES ?= 3
+BENCH_ALL_PASSES := $(if $(filter-out 0,$(SMOKE)),1,$(PASSES))
+export SMOKE FORCE LANGS FILTER BENCH_RUNS BENCH_PASSES BENCH_PASS BENCH_SEED JAVA_OPTS BENCH_CPU BENCH_PIN TABLE ARGS_SINGLE ARGS_OPT MAX_TIME CALIBRATE_MS TENOR_VT_STACK_RESERVE
 
 .PHONY: build check check-size verify versions toolchains toolchains-update bench bench-all bench-native calibrate foreign duel report libs test test-bench test-report test-toolchains clean list $(addprefix build-,$(ALGOS))
 
@@ -109,14 +116,17 @@ bench-all: $(BENCH)
 		for d in results/*/; do [ -d "$$d" ] || continue; a=$$(basename "$$d"); \
 			case " $(ALGOS) " in *" $$a "*) find "$$d" -mindepth 1 -maxdepth 1 ! -name foreign.json ! -name foreign-fp.json -exec rm -rf {} +;; \
 			*) rm -rf "$$d";; esac; done
+	@n=$(words $(ALGOS)); P=$(BENCH_ALL_PASSES); for p in $$(seq 1 $$P); do i=0; for a in $(ALGOS); do i=$$((i+1)); \
+		echo "== [pass $$p/$$P] [$$i/$$n] bench $$a $$(date +%T)"; \
+		BENCH_PASSES=$$P BENCH_PASS=$$p $(BENCH) bench $$a || echo "bench $$a, pass $$p failed"; done; done
 	@n=$(words $(ALGOS)); i=0; for a in $(ALGOS); do i=$$((i+1)); \
-		echo "== [$$i/$$n] bench-all $$a $$(date +%T)"; \
-		$(MAKE) --no-print-directory bench-all ALGO=$$a || echo "bench-all $$a failed"; done
+		echo "== [$$i/$$n] foreign $$a $$(date +%T)"; \
+		$(BENCH) foreign $$a || echo "foreign $$a failed"; done
 	@echo "== report $$(date +%T)"
 	@$(MAKE) --no-print-directory report
 else
 bench-all:
-	@$(MAKE) --no-print-directory bench
+	@$(MAKE) --no-print-directory bench BENCH_PASSES=$(BENCH_ALL_PASSES)
 	@$(MAKE) --no-print-directory foreign
 endif
 

@@ -1,14 +1,17 @@
-// fannkuch-redux, opt table (SPEC.md §5.4, annex A.3): the single's algorithm and arrays (each
-// permutation copied into perm and flipped element by element, int[16] arrays), with family 1 only,
-// a dynamic split: the n! permutations, numbered in the single's counting order, are cut into 256
-// blocks of contiguous indices per thread, which T = BENCH_CPU java.lang.Thread take one after the
-// other from an AtomicLong, so that a thread done early takes the blocks left. Each block rebuilds
-// the generator state at its first index (factorial number system), as the multi does; the sign of
-// a permutation's flips in the checksum follows its global index, and the integer sums make the
-// output independent of the split. The other families have nothing to give in Java: no value
-// types, no inlining or aliasing control, already primitive arrays, and no standard arena.
-
-import java.util.concurrent.atomic.AtomicLong;
+// fannkuch-redux, opt table (SPEC.md §5.4, annex A.3): a copy of the multi program (java), as §5.4
+// allows when no family gains 3 % of memory × time. Blocks of permutations taken one by one from an
+// AtomicLong (family 1) took 1.083 × the multi's memory × time in the bench of report v1.10: every
+// permutation costs about the same, so the multi's static split is already balanced. The other
+// families have nothing to give in Java: no value types, no inlining or aliasing control, already
+// primitive arrays, and no standard arena (JOURNAL.md, opt table). The multi's description follows.
+//
+// fannkuch-redux, multi table (SPEC.md, annex A.3): the single's algorithm, with the n! permutations
+// numbered in its counting order and split into T = BENCH_CPU contiguous blocks of indices
+// [n!*t/T, n!*(t+1)/T) (64-bit bounds), one java.lang.Thread per block, created once and joined.
+// Each thread rebuilds the generator state at the first index of its block (factorial number
+// system), then flips each permutation element by element in int[16] arrays as the single does;
+// the sign of a permutation's flips in the checksum follows its global index. The checksums are
+// added and the maximums combined on the main thread.
 
 public final class FannkuchRedux {
     record Result(long checksum, int maxFlips) {}
@@ -19,7 +22,7 @@ public final class FannkuchRedux {
         return f;
     }
 
-    // bloc(first, last) of the annex (multi table): the permutations of indices first .. last-1.
+    // bloc(first, last) of the annex: the permutations of indices first .. last-1.
     static Result block(int n, long first, long last) {
         long checksum = 0;
         int maxFlips = 0;
@@ -82,26 +85,12 @@ public final class FannkuchRedux {
         int n = args.length > 0 ? Integer.parseInt(args[0]) : 11;
         int nt = threads();
         long total = factorial(n);
-        // 256 blocks per thread: the threads end within one block (1/256 of a share) of each other,
-        // and rebuilding the state at a block start costs only a few hundred moves.
-        long blocks = 256L * nt;
-        AtomicLong next = new AtomicLong();
         Result[] results = new Result[nt];
         Thread[] running = new Thread[nt];
         for (int t = 0; t < nt; t++) {
+            long first = total * t / nt, last = total * (t + 1) / nt;
             int slot = t;
-            running[t] = new Thread(() -> {
-                long c = 0;
-                int m = 0;
-                while (true) {
-                    long b = next.getAndIncrement();
-                    if (b >= blocks) break;
-                    Result res = block(n, total * b / blocks, total * (b + 1) / blocks);
-                    c += res.checksum();
-                    m = Math.max(m, res.maxFlips());
-                }
-                results[slot] = new Result(c, m);
-            });
+            running[t] = new Thread(() -> results[slot] = block(n, first, last));
             running[t].start();
         }
         long checksum = 0;

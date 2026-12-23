@@ -26,6 +26,9 @@ type session struct {
 	// duelOnly: the programs of the selection only, without the witnesses of the opt table (duel).
 	duelOnly bool
 	sizes    suite.Sizes
+	// passLimit, in a pass after the first: the MAX_TIME of the first pass, which leaves out on the same
+	// limit in every pass (passes.go); empty: the rule of §9.1.
+	passLimit string
 }
 
 func (c *config) open(name string) (*session, error) {
@@ -306,6 +309,15 @@ func (s *session) trials(table string, w workload, tmp string) (*trial, error) {
 		runs = append(append([]suite.Run{runs[i]}, runs[:i]...), runs[i+1:]...)
 	}
 	limit := s.givenLimit()
+	if s.passLimit != "" {
+		secs, err := strconv.ParseFloat(s.passLimit, 64)
+		if err != nil || secs < 0 {
+			return nil, exitf(2, "MAX_TIME of the first pass: %s", s.passLimit)
+		}
+		// The .env keeps it to the tenth of a second (seconds): a limit written 0.0 was under 0.05 s.
+		secs = max(secs, 0.05)
+		limit = time.Duration(secs * float64(time.Second))
+	}
 	var ran []suite.Run
 	hashOf, count, msOf := map[string]string{}, map[string]int{}, map[string]int64{}
 	outFile := filepath.Join(tmp, "trial.out")
@@ -318,7 +330,7 @@ func (s *session) trials(table string, w workload, tmp string) (*trial, error) {
 		ms, code := s.timed(r, w, out, limit)
 		out.Close()
 		msOf[r.Label] = ms
-		if s.maxTime == "" && r.Label == ref0 && code == 0 && s.algo.Name != startupAlgo {
+		if s.maxTime == "" && s.passLimit == "" && r.Label == ref0 && code == 0 && s.algo.Name != startupAlgo {
 			limit = refFactor * time.Duration(ms) * time.Millisecond
 		}
 		switch {
@@ -337,6 +349,9 @@ func (s *session) trials(table string, w workload, tmp string) (*trial, error) {
 		}
 	}
 	t.maxTime = seconds(limit)
+	if s.passLimit != "" {
+		t.maxTime = s.passLimit
+	}
 	if len(ran) == 0 {
 		return t, nil
 	}

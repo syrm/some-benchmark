@@ -1023,3 +1023,91 @@ l'auteur.
 
 Sorties vérifiées par `make check ALGO=revcomp`. Non mesuré : le gain de Tenor viendra au prochain
 bench de revcomp (single, multi et opt).
+
+### Bench complet du report v1.10 : opt non conformes remis en copie (2026-12-23)
+
+Bench complet (`make bench-all`, 2026-12-22 21:36 → 2026-12-23 01:41, commit « feat: update algo »),
+règle « Jamais moins bien en mémoire × temps » (§5.4). Neuf programmes opt n'ont pas gagné 3 % de
+mémoire × temps sur leur meilleur témoin, IC à 95 % sous 1 :
+
+| Algo | Programme | Famille essayée | Témoin | Ratio | IC 95 % |
+|---|---|---|---|---|---|
+| bignums | nim-opt | 1 (deux threads) | nim-single | 1.052 | 1.012 – 1.086 |
+| bignums | zig-opt | 1 (deux threads) | zig-single | 1.071 | 1.065 – 1.071 |
+| fannkuchredux | java-opt | 1 (blocs dynamiques) | java (multi) | 1.083 | 0.987 – 1.113 |
+| jsonparse | java-opt | 8 (arbre lâché après le parcours) | java-single | 1.001 | 0.987 – 1.149 |
+| jsonserialize | java-opt | 1 et 8 | java-single | 0.988 | 0.637 – 1.228 |
+| nbody | rust-opt | 5 (`split_at_mut`, PR #6) | rust-single | 0.992 | 0.959 – 1.030 |
+| nbody | c-opt | 5 (`restrict`) | c-single | 0.987 | 0.940 – 1.009 |
+| nbody | zig-opt | 5 (`noalias`) | zig-single | 1.044 | 1.030 – 1.044 |
+| pidigits | c-opt | 4 (`always_inline`) | c-single | 0.984 | 0.937 – 1.007 |
+
+**Décision** : les neuf redeviennent une copie de leur témoin, avec un en-tête qui donne la mesure,
+et sont ajoutés à `opt-copies.txt`. Bignums nim et zig, fannkuchredux java, jsonparse java et
+jsonserialize java étaient conformes sous l'ancienne règle, sur le temps : le mémoire × temps les
+fait tomber (les threads de bignums gardent chacun leurs entiers). Les essais de famille 5 de
+nbody (rust, c, zig) et de famille 4 de pidigits (c) ne gagnent pas 3 % sur la machine du banc :
+les −20 % annoncés sur ARM ne se retrouvent pas sur l'i7-8550U. Restent conformes : nbody nim-opt
+(0.730, `{.noalias.}`), pidigits rust-opt (0.968, IC jusqu’à 1.000) et zig-opt (0.839).
+
+Le programme vide a été mesuré sans ASLR (`"no_aslr": true` dans `results/startup`).
+
+Sorties vérifiées par `make check` sur les six algorithmes. Bench complet relancé pour le report
+v1.10 avec ces copies.
+
+### Outil : les manches d'un tableau en trois passages (2026-12-23)
+
+Constat sur les deux runs complets du report v1.10 (22 et 23 décembre, sans changement de code
+entre eux pour 87 programmes opt) : le ratio mémoire × temps du run 2 tombait hors de l'intervalle à
+95 % du run 1 dans 17 cas sur 87 (20 % au lieu de 5 %), et 12 ratios bougeaient de plus de 3 %.
+L'intervalle était calculé sur 6 manches consécutives, qui partagent l'état de la machine : il
+ignorait la variation d'un moment du run à l'autre, et les verdicts opt proches de 3 % basculaient
+d'un run à l'autre (bignums c-opt, pidigits rust-opt).
+
+**Changement** (SPEC §9.1 point 2, §10 point 3) : `BENCH_PASSES` partage les manches d'un tableau
+entre passages, chacun avec son essai et son échauffement ; `BENCH_PASS` mesure un seul passage, qui
+ajoute ses manches au JSON des précédents (champ `pass` de chaque manche, `passes`, `passes_done`,
+`rounds_per_pass` dans les métadonnées). `make bench-all` fait `PASSES=3` passages de 2 manches :
+chaque passage mesure tous les algorithmes, puis viennent foreign et le report. Le bootstrap des
+ratios, des égalités, des scores et du contrôle opt tire les passages puis les manches de chaque
+passage (Kalibera et Jones, 2013), dans `bench/` comme dans le report (Go et JavaScript). Un
+passage refuse de s'ajouter si l'empreinte du tableau a changé ou si les passages précédents
+manquent ; il écarte sur le `MAX_TIME` du premier. Règles de mesure 5 → 6 : tout se remesure.
+
+Coût : deux essais et deux manches d'échauffement de plus par tableau, soit 12 lancements de chaque
+programme au lieu de 8 (+50 % sur la mesure ; un run complet passe d'environ 4 h à environ 6 h).
+L'intervalle de la médiane d'un programme seul (par les rangs, §10.1) reste celui de manches
+indépendantes. Ce changement ne réduit pas le bruit d'une mesure (le RSS des petits programmes
+natifs, à cause du fault-around et de l'ASLR) : il rend l'intervalle honnête sur ce bruit.
+
+Tests : `go test ./...` de `bench/` (`TestPasses`, `TestBootGroups`) et du report, dont
+`TestRankPasses` dans Chromium : sur la même série, c est 2e tiré manche par manche, ex aequo tiré
+passage par passage.
+
+### Report v1.10 : deux opt limites laissés tels quels (2026-12-23)
+
+Au second run complet de la v1.10 (après la remise en copie des neuf opt non conformes), deux
+programmes jusque-là conformes sont tombés juste sous la règle « Jamais moins bien en mémoire ×
+temps » : bignums c-opt (0.932 au run 1, 0.976 au run 2, IC 0.916 – 0.992) et pidigits rust-opt
+(0.968 puis 0.973, IC jusqu'à 1.000 aux deux runs). Leur temps est identique d'un run à l'autre à
+0,03 % près : seule la mémoire bouge, de 100 Kio environ sur 2,2 Mio (le RSS des petits programmes
+natifs varie avec l'ASLR, par le fault-around des pages de bibliothèques). **Décision** : le report
+v1.10 garde le run 2 tel quel, ces deux programmes marqués non conformes et hors classement, sans
+les remettre en copie : ce serait juger sur le bruit. Les passages séparés (entrée « Outil : les
+manches d'un tableau en trois passages ») et une mesure de la mémoire moins sensible à l'ASLR
+doivent trancher ces cas aux prochains runs.
+
+### Outil : essai réel des passages sur nbody opt (2026-12-23)
+
+Premier essai de `make bench-all ALGO=nbody TABLE=opt` en trois passages : le passage 2 refusait de
+s'ajouter, l'empreinte du tableau ayant changé. Cause : les passages d'un même processus rappelaient
+`setupCPU`, qui relisait `JAVA_TOOL_OPTIONS` (et `BENCH_CPU`) tels que le tableau précédent les avait
+laissés, et ajoutait une seconde fois `-XX:ActiveProcessorCount` ; un run complet aurait aussi pris
+`BENCH_CPU=1` d'une table single pour la suite. `setupCPU` ne s'applique plus qu'une fois par
+processus (`tableCPU` refait les réglages de chaque table). Corrigé aussi : un `MAX_TIME` arrondi à
+`0.0` au dixième (référence de quelques millisecondes) était refusé par le passage suivant.
+
+Second essai réussi (3 passages, foreign, report, 4 min 43 s). Les copies identiques à leur témoin
+montrent l'effet : c-opt, copie de c-single, avait après le seul passage 1 un ratio de 1.058 avec un
+IC de 1.053 à 1.063, qui excluait 1 pour un même programme ; après les trois passages, 0.991 avec
+un IC de 0.963 à 1.058. Les résultats de l'essai ont été remplacés par ceux du report v1.10.

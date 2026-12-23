@@ -39,7 +39,7 @@ func repo(t *testing.T, sizes string, files map[string]string) string {
 	}
 	t.Chdir(root)
 	root, _ = filepath.EvalSymlinks(root) // the root bench finds (macOS: /var is /private/var)
-	for _, v := range []string{"BENCH_CPU", "FILTER", "LANGS", "TABLE", "ARGS_SINGLE", "ARGS_OPT", "BENCH_EXPECTED", "MAX_TIME", "BENCH_RUNS", "BENCH_SEED", "SMOKE"} {
+	for _, v := range []string{"BENCH_CPU", "FILTER", "LANGS", "TABLE", "ARGS_SINGLE", "ARGS_OPT", "BENCH_EXPECTED", "MAX_TIME", "BENCH_RUNS", "BENCH_SEED", "SMOKE", "BENCH_PASSES", "BENCH_PASS"} {
 		t.Setenv(v, "")
 	}
 	return root
@@ -134,11 +134,15 @@ type benchJSON struct {
 		Tool           string
 		Seed           uint64
 		Rounds, Warmup int
+		Passes         int
+		Done           int `json:"passes_done"`
+		PerPass        int `json:"rounds_per_pass"`
 	}
 	Results []struct {
 		Name         string
 		Measurements []struct {
 			Round, Order int
+			Pass         int
 			Pad          int                     `json:"env_pad"`
 			Wall         struct{ Value float64 } `json:"time_wall_clock"`
 			Mem          struct{ Value float64 } `json:"memory_peak_resident"`

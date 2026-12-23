@@ -20,8 +20,23 @@ import (
 // bench measures the programs of an algorithm (SPEC §9.1), table by table: multi (on size, or
 // the size of bench-sizes.txt), single (ARGS_SINGLE) and opt (ARGS_OPT), or one table "all" of
 // every langage pur program but the optimized ones; then the écosystème tables, eco-multi on the
-// size of multi (or "all") and eco-single on the size of single.
+// size of multi (or "all") and eco-single on the size of single. With BENCH_PASSES, each table in
+// that many passes (passes.go): the one BENCH_PASS names, or every one after the other.
 func (c *config) bench(name, size string) error {
+	if c.pass > 0 {
+		return c.benchPass(name, size, c.pass)
+	}
+	for pass := 1; pass <= c.passes; pass++ {
+		if err := c.benchPass(name, size, pass); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// benchPass measures the pass number pass of every table of an algorithm; the first one erases the
+// previous results first.
+func (c *config) benchPass(name, size string, pass int) error {
 	s, err := c.open(name)
 	if err != nil {
 		return err
@@ -32,8 +47,10 @@ func (c *config) bench(name, size string) error {
 	if err := s.readSizes(); err != nil {
 		return err
 	}
-	if err := s.clearResults(); err != nil {
-		return err
+	if pass == 1 {
+		if err := s.clearResults(); err != nil {
+			return err
+		}
 	}
 	// The tables to measure, with their sizes: those TABLE keeps (multi keeps "all"), that have
 	// a size and a selected program ("all" is measured whatever, and fails without a program).
@@ -58,7 +75,7 @@ func (c *config) bench(name, size string) error {
 				continue
 			}
 		}
-		if err := s.benchTable(table, size); err != nil {
+		if err := s.benchTable(table, size, pass); err != nil {
 			return err
 		}
 		measured = true
@@ -74,8 +91,9 @@ func (c *config) bench(name, size string) error {
 // failure), then the rounds of the others (rounds). The results go to
 // results/ALGO/results-TABLE[-cpuN].{md,json,size,slow,failed,env,model,machine,stdout-sha256,toolchains,fp},
 // only when the measurement succeeds; the .fp sums up what they were measured with (programs, size,
-// settings: see tableFingerprint). Every table is measured: bench erased the previous results.
-func (s *session) benchTable(table, size string) error {
+// settings: see tableFingerprint). Every table is measured: bench erased the previous results. A pass
+// after the first adds its rounds to the results of the passes before it (passes.go).
+func (s *session) benchTable(table, size string, pass int) error {
 	w, err := s.workload(size)
 	if err != nil {
 		return err
@@ -84,11 +102,24 @@ func (s *session) benchTable(table, size string) error {
 		return err
 	}
 	ui.Log("")
-	ui.Log("== bench %s, %s (%s%s)", s.algo.Name, table, w.desc, s.cpuDesc)
+	passDesc := ""
+	if s.passes > 1 {
+		passDesc = fmt.Sprintf(", pass %d/%d", pass, s.passes)
+	}
+	ui.Log("== bench %s, %s (%s%s)%s", s.algo.Name, table, w.desc, s.cpuDesc, passDesc)
 	res := s.resultsBase(table)
 	fp, err := s.tableFingerprint(table, w)
 	if err != nil {
 		return err
+	}
+	seed := s.seed
+	var prev *previous
+	s.passLimit = ""
+	if pass > 1 {
+		if prev, err = s.previousPass(res, fp, pass, s.perPass()); err != nil {
+			return err
+		}
+		seed, s.passLimit = prev.m.Seed, prev.maxTime
 	}
 	if err := os.MkdirAll(s.algo.Results, 0o755); err != nil {
 		return err
@@ -103,6 +134,11 @@ func (s *session) benchTable(table, size string) error {
 	if err != nil {
 		return err
 	}
+	// The trial may record the reference output of this size (expected-sha256.txt): the fingerprint
+	// written is the one after it, that the next passes find before their trial.
+	if fp, err = s.tableFingerprint(table, w); err != nil {
+		return err
+	}
 	for _, f := range t.failed {
 		label, reason, _ := strings.Cut(f, "\t")
 		ui.Log("%sleft out (failed): %s: %s%s", ui.Red, label, reason, ui.Reset)
@@ -113,9 +149,13 @@ func (s *session) benchTable(table, size string) error {
 	if len(t.measured) == 0 {
 		return exitf(2, "no eligible program measured for %s", table)
 	}
-	m, err := s.rounds(w, t, tmp)
+	m, err := s.rounds(w, t, tmp, seed, pass, s.passes, s.perPass())
 	if err != nil {
 		return err
+	}
+	if prev != nil {
+		m = mergePasses(prev, m)
+		t.slow, t.failed = union(prev.slow, t.slow), union(prev.failed, t.failed)
 	}
 	m.Table = table
 	var optLines string
@@ -123,8 +163,8 @@ func (s *session) benchTable(table, size string) error {
 		m.OptCheck = s.optCheck(m)
 		optLines = logOptCheck(m.OptCheck)
 	}
-	t.slow = append(t.slow, m.slow...)
-	t.failed = append(t.failed, m.failed...)
+	t.slow = union(t.slow, m.slow)
+	t.failed = union(t.failed, m.failed)
 	if len(m.Results) == 0 {
 		return exitf(2, "no program of %s passed the measurement", table)
 	}
@@ -279,7 +319,7 @@ func (s *session) clearResults() error {
 // measureRules is the version of the measurement rules of bench (how a program is admitted, run,
 // timed and checked): increase it with a change that alters the results of a table, and every
 // table is measured again. A change of messages, report or code layout leaves it alone.
-const measureRules = 5
+const measureRules = 6
 
 // machine describes the computer: a table measured on another one, or before a change of its
 // system, is measured again (SPEC §9.1).
@@ -310,8 +350,8 @@ func (s *session) tableFingerprint(table string, w workload) (string, error) {
 	if s.expected != "" {
 		ref, _ = sha256File(s.expected)
 	}
-	fmt.Fprintf(h, "workload %q %q %q\nreference %s\nprefix %q\nenv %s\nrounds %d\nsmoke %v\n",
-		w.args, w.input, w.desc, ref, s.prefix, s.runEnv(s.maxTimeRule()), s.nRounds, s.smoke)
+	fmt.Fprintf(h, "workload %q %q %q\nreference %s\nprefix %q\nenv %s\nrounds %d\npasses %d\nsmoke %v\n",
+		w.args, w.input, w.desc, ref, s.prefix, s.runEnv(s.maxTimeRule()), s.nRounds, s.passes, s.smoke)
 	if table == "opt" {
 		// The copies allowed by §5.4 decide the check of the opt programs (optCheck).
 		copies := optCopies(s.root)

@@ -74,6 +74,10 @@ type Row struct {
 	Seed   uint64 `json:"seed,omitempty"`
 	Rounds int    `json:"rounds,omitempty"`
 	Warmup int    `json:"warmup,omitempty"`
+	// PerPass is the number of rounds of each pass, when the rounds were measured in passes
+	// (bench/passes.go, SPEC §9.1): the bootstrap draws the passes, then the rounds inside each one.
+	// 0: one pass. The runs of a program (Program.W, C, M) are in the order of the rounds.
+	PerPass int `json:"perPass,omitempty"`
 	// Witnesses are, in the opt table, the single and multi programs measured with the opt programs
 	// (SPEC §5.4, "Jamais moins bien en mémoire × temps"): shown in the details of the row, never ranked;
 	// OptCheck is the check of each opt program against the best of its language in memory × time
@@ -111,6 +115,8 @@ type hyperfine struct {
 		Seed     uint64       `json:"seed"`
 		Rounds   int          `json:"rounds"`
 		Warmup   int          `json:"warmup"`
+		Passes   int          `json:"passes"`
+		PerPass  int          `json:"rounds_per_pass"`
 		OptCheck []OptVerdict `json:"opt_check"`
 	} `json:"metadata"`
 	Results []struct {
@@ -221,6 +227,9 @@ func tableRows(root, table, suffix string) ([]*Row, time.Time, error) {
 				}
 			}
 			row.Seed, row.Rounds, row.Warmup = h.Metadata.Seed, h.Metadata.Rounds, h.Metadata.Warmup
+			if h.Metadata.Passes > 1 {
+				row.PerPass = h.Metadata.PerPass
+			}
 			if table == "opt" {
 				// The witnesses (labels without -opt) leave the programs of the row, and those that failed
 				// leave its unmeasured ones: an opt program is never ranked against them.

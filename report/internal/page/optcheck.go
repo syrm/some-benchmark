@@ -71,7 +71,7 @@ func recheckOpt(r *Row, copies map[string]string) {
 			continue
 		}
 		v.Ratio = med[p.Name] / med[v.Witness]
-		v.Low, v.High = bootRatio(r.memTime[p.Name], r.memTime[v.Witness], rng)
+		v.Low, v.High = bootRatio(r.memTime[p.Name], r.memTime[v.Witness], r.PerPass, rng)
 		if v.Status == "" {
 			v.Status = "not-better"
 			if v.Ratio <= 1-optGain && v.High > 0 && v.High < 1 {
@@ -102,10 +102,11 @@ func medianOf(v []float64) float64 {
 	return (v[n/2-1] + v[n/2]) / 2
 }
 
-// bootRatio is the 95 % confidence interval of median(a) / median(b) by the bootstrap of §10: the
-// rounds drawn with replacement, the two programs of a round kept together. 0, 0 without rounds in
-// common.
-func bootRatio(a, b map[int]float64, rng *rand.Rand) (float64, float64) {
+// bootRatio is the 95 % confidence interval of median(a) / median(b) by the bootstrap of §10, as
+// bench/optcheck.go computes it: the rounds drawn with replacement, the two programs of a round kept
+// together; with rounds in passes of perPass rounds (0: one pass), the passes drawn first, then the
+// rounds inside each one. 0, 0 without rounds in common.
+func bootRatio(a, b map[int]float64, perPass int, rng *rand.Rand) (float64, float64) {
 	var rounds []int
 	for r := range a {
 		if _, ok := b[r]; ok {
@@ -116,17 +117,51 @@ func bootRatio(a, b map[int]float64, rng *rand.Rand) (float64, float64) {
 		return 0, 0
 	}
 	slices.Sort(rounds)
+	groups := passGroups(rounds, perPass)
 	ratios := make([]float64, optBoot)
-	x, y := make([]float64, len(rounds)), make([]float64, len(rounds))
+	var x, y []float64
 	for i := range ratios {
-		for k := range rounds {
-			r := rounds[rng.IntN(len(rounds))]
-			x[k], y[k] = a[r], b[r]
+		x, y = x[:0], y[:0]
+		for _, r := range bootGroups(groups, rng) {
+			x, y = append(x, a[r]), append(y, b[r])
 		}
 		ratios[i] = medianOf(x) / medianOf(y)
 	}
 	slices.Sort(ratios)
 	return ratios[optBoot*25/1000], ratios[optBoot*975/1000-1]
+}
+
+// passGroups splits sorted rounds by pass: round r in pass r / perPass; one group when perPass is 0
+// (as bench/optcheck.go).
+func passGroups(rounds []int, perPass int) [][]int {
+	if perPass <= 0 {
+		return [][]int{rounds}
+	}
+	var groups [][]int
+	for i, r := range rounds {
+		if i == 0 || r/perPass != rounds[i-1]/perPass {
+			groups = append(groups, nil)
+		}
+		groups[len(groups)-1] = append(groups[len(groups)-1], r)
+	}
+	return groups
+}
+
+// bootGroups is one resample of the rounds of groups: a pass drawn with replacement for each pass,
+// then its rounds drawn with replacement; one pass: the rounds drawn with replacement (as
+// bench/optcheck.go).
+func bootGroups(groups [][]int, rng *rand.Rand) []int {
+	var out []int
+	for range groups {
+		g := groups[0]
+		if len(groups) > 1 {
+			g = groups[rng.IntN(len(groups))]
+		}
+		for range g {
+			out = append(out, g[rng.IntN(len(g))])
+		}
+	}
+	return out
 }
 
 // optMark is the short mark of an opt program whose number is not better than its witness, shown

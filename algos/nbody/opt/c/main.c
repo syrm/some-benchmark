@@ -1,15 +1,15 @@
-/* nbody, opt table (SPEC.md §5.4): the single program (c-single), each pair computed by a function
- * whose two bodies are restrict pointers (family 5), as the disjoint slices of rust-opt
- * (JOURNAL.md, nbody); same operations in the same order. Each step needs the one before and has
- * only ten pairs, too little to share between threads (family 1); the bodies are already structs
- * in an array, and a structure of arrays was 28 % slower in C (family 3). If restrict does not gain
- * 3 %, this program goes back to a copy of the single.
- *
- * As in the single: five bodies (the Sun, Jupiter, Saturn, Uranus, Neptune), each a struct of seven
- * doubles in an array. The Sun gets the opposite of the total momentum, then n steps of 0.01: the
- * pair loop i < j with one square root per pair updates the velocities, then every position moves.
- * The energy is printed with 9 decimals before and after. Every sum and product is grouped as in
- * the annex. */
+/* nbody, opt table (SPEC.md §5.4): a copy of the single program (c-single), as §5.4 allows when no
+ * family gains 3 % of memory × time. Each pair computed by a function whose two bodies are
+ * restrict pointers (family 5) took 0.987 × the single's memory × time in the bench of report
+ * v1.10 (95 % confidence interval 0.940 to 1.009). Each step needs the one before and has only ten
+ * pairs, too little to share between threads (family 1); a structure of arrays was 28 % slower in
+ * C (family 3) (JOURNAL.md, nbody). The single's description follows. */
+/* nbody, single table (SPEC.md, annex A.9), on one thread. Five bodies (the Sun, Jupiter, Saturn,
+ * Uranus, Neptune), each a struct of seven doubles in an array. The Sun gets the opposite of the
+ * total momentum, then n steps of 0.01: the pair loop i < j with one square root per pair updates
+ * the velocities, then every position moves. The energy is printed with 9 decimals before and
+ * after. Every sum and product is grouped as in the annex. Indices are size_t, as Rust's and Zig's:
+ * with int, clang (-O3) leaves the ten pairs of the loop rolled, 40 % slower. */
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -26,25 +26,22 @@ static Body planet(double x, double y, double z, double vx, double vy, double vz
     return (Body){x, y, z, vx * DAYS_PER_YEAR, vy * DAYS_PER_YEAR, vz * DAYS_PER_YEAR, mass * SOLAR_MASS};
 }
 
-/* One pair i < j: a and b are two different bodies, which restrict tells the compiler (family 5). */
-static void pair(Body *restrict a, Body *restrict b, double dt) {
-    double dx = a->x - b->x;
-    double dy = a->y - b->y;
-    double dz = a->z - b->z;
-    double d2 = (dx * dx + dy * dy) + dz * dz;
-    double mag = dt / (d2 * sqrt(d2));
-    double mi = a->mass, mj = b->mass;
-    a->vx -= (dx * mj) * mag;
-    a->vy -= (dy * mj) * mag;
-    a->vz -= (dz * mj) * mag;
-    b->vx += (dx * mi) * mag;
-    b->vy += (dy * mi) * mag;
-    b->vz += (dz * mi) * mag;
-}
-
 static void advance(Body *bodies, double dt) {
     for (size_t i = 0; i < 5; i++) {
-        for (size_t j = i + 1; j < 5; j++) pair(&bodies[i], &bodies[j], dt);
+        for (size_t j = i + 1; j < 5; j++) {
+            double dx = bodies[i].x - bodies[j].x;
+            double dy = bodies[i].y - bodies[j].y;
+            double dz = bodies[i].z - bodies[j].z;
+            double d2 = (dx * dx + dy * dy) + dz * dz;
+            double mag = dt / (d2 * sqrt(d2));
+            double mi = bodies[i].mass, mj = bodies[j].mass;
+            bodies[i].vx -= (dx * mj) * mag;
+            bodies[i].vy -= (dy * mj) * mag;
+            bodies[i].vz -= (dz * mj) * mag;
+            bodies[j].vx += (dx * mi) * mag;
+            bodies[j].vy += (dy * mi) * mag;
+            bodies[j].vz += (dz * mi) * mag;
+        }
     }
     for (size_t i = 0; i < 5; i++) {
         bodies[i].x += dt * bodies[i].vx;

@@ -250,3 +250,31 @@ func TestScores(t *testing.T) {
 		t.Errorf("light tasks in eco-multi: m = %d, go %+v, want m = 2, go x1.41 (0.5 then 4)", m, got["go"])
 	}
 }
+
+// TestRankPasses: with rounds measured in passes (SPEC §9.1), the bootstrap draws the passes, then
+// the rounds inside each one. c is 10 % slower than rust in four passes of six rounds and 2 % faster
+// in the fifth: drawn round by round, the fifth pass almost never makes half of a resample, and c is
+// behind rust; drawn pass by pass, three of five draws on the fifth pass happen in 6 % of the
+// resamples, so that the interval of the ratio contains 1: tied.
+func TestRankPasses(t *testing.T) {
+	c := make([]float64, 30)
+	for i := range c {
+		c[i] = 1.1
+		if i >= 24 {
+			c[i] = 0.98
+		}
+	}
+	rows := []map[string]any{
+		row(nil, prog("rust", "rust", 1, "w", runs(30, 1.0)), prog("c", "c", 1.1, "w", c)),
+		row(nil, prog("rust", "rust", 1, "w", runs(30, 1.0)), prog("c", "c", 1.1, "w", c)),
+	}
+	rows[1]["perPass"] = 6
+	rows[1]["algo"] = "zstd-passes" // a draw of its own (the generator is seeded by the row)
+	cells := rank(t, rows...)
+	if got := cells[0]["c"]; got.Rank != 2 || got.Exaequo {
+		t.Errorf("drawn round by round: c %+v, want 2nd, not tied", got)
+	}
+	if got := cells[1]["c"]; got.Rank != 1 || !got.Exaequo {
+		t.Errorf("drawn pass by pass: c %+v, want 1st ex aequo", got)
+	}
+}

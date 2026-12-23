@@ -1,9 +1,9 @@
-/* pidigits, opt (SPEC.md, §5.4 and annex A.10): the single program with mul_from forced
- * inline by always_inline (family 4), as in rust-opt (JOURNAL.md, pidigits). The spigot is
- * sequential, each term needing the previous one. If forcing the inlining does not gain 3 %,
- * this program goes back to a copy of the single. The single's description follows.
- *
- * pidigits, single (SPEC.md, annex A.10): Gibbons' spigot on multiprecision integers. For each term
+/* pidigits, opt (SPEC.md, §5.4 and annex A.10): a copy of the single program (c-single), as §5.4
+ * allows when no family gains 3 % of memory × time; the spigot is sequential, each term needing
+ * the previous one. mul_from forced inline by always_inline (family 4) took 0.984 × the single's
+ * memory × time in the bench of report v1.10 (95 % confidence interval 0.937 to 1.007)
+ * (JOURNAL.md, pidigits). The single's description follows. */
+/* pidigits, single (SPEC.md, annex A.10): Gibbons' spigot on multiprecision integers. For each term
  * k: acc = (acc + 2 * num) * (2k + 1), den = den * (2k + 1), num = num * k; when num <= acc, two
  * long divisions d3 = (3 * num + acc) / den and d4 = (4 * num + acc) / den; when they agree, d3 is
  * the next digit, printed (10 a line, then a tab and the count) and taken out:
@@ -142,7 +142,7 @@ static void add_signed(Big *x, const Big *y, int yneg) {
 }
 
 /* x = a * m, a >= 0, x other than a: one pass, 64-bit carry. */
-static inline __attribute__((always_inline)) void mul_from(Big *x, const Big *a, uint32_t m) {
+static void mul_from(Big *x, const Big *a, uint32_t m) {
     reserve(x, a->n);
     x->n = a->n;
     uint64_t carry = 0;

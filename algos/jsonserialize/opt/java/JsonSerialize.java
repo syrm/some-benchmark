@@ -1,31 +1,24 @@
-// jsonserialize, table opt (SPEC.md §5.4 and annex A.6), Java, no library. The single's algorithm,
-// one round after the other: 10 times, builds the document of n records (generator from state 42)
-// as a tree of nodes allocated one by one (a base class with a kind field, a subclass per kind;
-// objects: ArrayList of (key, node) pairs in insertion order, arrays: ArrayList of nodes, every
-// list born empty), writes it with the hand-written recursive serializer into a byte buffer born
-// empty and doubled when full (strings escaped by hand and written in UTF-8, numbers through
-// Long.toString and Double.toString), then drops the tree. Prints the bytes of the 10 texts and
-// the CRC-32 (IEEE, hand-written on a 256-entry table) of the last one.
-// Features of §5.4. Family 1, inside each round, with a fixed pool of BENCH_CPU threads and
-// contiguous blocks of records: the generator runs on the main thread, in order, and keeps its
-// draws (as fasta's multi does); each task builds one block of records from them, appended in
-// order to the records array. The serializer splits an array of at least PAR_MIN elements into
-// blocks, each written by its own task into its own buffer, appended in order to the text.
-// Family 8 (early release): the text of the previous round is let go before the next tree is built,
-// and the tree once written, so that the garbage collector may take them back.
+// jsonserialize, opt table (SPEC.md §5.4, annex A.6): a copy of the single program (java-single),
+// as §5.4 allows when no family gains 3 % of memory × time. The records built and the arrays
+// written by a pool of threads (family 1), with the previous text and the tree let go early
+// (family 8), took 0.988 × the single's memory × time in the bench of report v1.10, with a 95 %
+// confidence interval of 0.637 to 1.228: no gain that the rounds prove (JOURNAL.md, opt table).
+// The single's description follows.
+//
+// jsonserialize, table single (SPEC.md, annex A.6), Java, no library. 10 times: builds the document
+// of n records (generator from state 42) as a tree of nodes allocated one by one (a base class with
+// a kind field, a subclass per kind; objects: ArrayList of (key, node) pairs in insertion order,
+// arrays: ArrayList of nodes, every list born empty), writes it with a hand-written recursive
+// serializer into a byte buffer born empty and doubled when full (strings escaped by hand and
+// written in UTF-8, numbers through Long.toString and Double.toString), then drops the tree.
+// Prints the bytes of the 10 texts and the CRC-32 (IEEE, hand-written on a 256-entry table) of the
+// last one.
 
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
-import java.util.List;
-import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
 
 public final class JsonSerialize {
-    /** The smallest array whose elements are written by several threads. */
-    static final int PAR_MIN = 256;
-
     static final int BOOL = 0, INT = 1, FLOAT = 2, STRING = 3, ARRAY = 4, OBJECT = 5;
 
     /** A node, allocated one by one: its kind, and the subclass of that kind. */
@@ -98,46 +91,13 @@ public final class JsonSerialize {
     /** state = state × 6364136223846793005 + 1442695040888963407 (mod 2^64), r = state >> 33. */
     static final class Gen {
         long state = 42;
-        int[] draws = new int[64]; // born empty, doubled when full
-        int length;
 
         long next() {
             state = state * 6364136223846793005L + 1442695040888963407L;
             return state >>> 33;
         }
 
-        void keep(long r) {
-            if (length == draws.length) draws = Arrays.copyOf(draws, 2 * length);
-            draws[length++] = (int) r;
-        }
-
-        /**
-         * Keeps the draws of one record, in writing order: active, big, name and the 4 scores, the
-         * count of tags, then the tags. r < 2^31 fits in an int.
-         */
-        void record() {
-            for (int k = 0; k < 7; k++) keep(next());
-            long count = next();
-            keep(count);
-            for (long k = 0; k < count % 4; k++) keep(next());
-        }
-    }
-
-    /** The draws of a block of records, taken in order. */
-    static final class Draws {
-        final int[] draws;
-        int at;
-
-        Draws(int[] draws, int at) {
-            this.draws = draws;
-            this.at = at;
-        }
-
-        long next() {
-            return draws[at++];
-        }
-
-        /** Record i, members in alphabetical order, as in the single. */
+        /** Record i, members in alphabetical order, each draw in writing order (the count of tags before the tags). */
         Node record(int i) {
             ObjectNode r = new ObjectNode();
             r.put("active", new BoolNode(next() % 2 == 0));
@@ -161,33 +121,10 @@ public final class JsonSerialize {
         }
     }
 
-    static ExecutorService pool;
-
-    /** The start of block j of the t contiguous blocks of 0..size; block j ends where j + 1 starts. */
-    static int start(int j, int t, int size) {
-        return (int) ((long) j * size / t);
-    }
-
-    static Node build(int n, int t) {
+    static Node build(int n) {
         Gen g = new Gen();
-        int[] starts = new int[t + 1]; // the first draw of each block, then the end
-        for (int j = 0; j < t; j++) {
-            starts[j] = g.length;
-            for (int i = start(j, t, n); i < start(j + 1, t, n); i++) g.record();
-        }
-        starts[t] = g.length;
-        List<CompletableFuture<ArrayList<Node>>> blocks = new ArrayList<>();
-        for (int j = 0; j < t; j++) {
-            Draws d = new Draws(g.draws, starts[j]);
-            int from = start(j, t, n), to = start(j + 1, t, n);
-            blocks.add(CompletableFuture.supplyAsync(() -> {
-                ArrayList<Node> part = new ArrayList<>();
-                for (int i = from; i < to; i++) part.add(d.record(i));
-                return part;
-            }, pool));
-        }
         ArrayNode records = new ArrayNode();
-        for (CompletableFuture<ArrayList<Node>> b : blocks) records.items.addAll(b.join());
+        for (int i = 0; i < n; i++) records.items.add(g.record(i));
         ObjectNode root = new ObjectNode();
         root.put("count", new IntNode(n));
         root.put("records", records);
@@ -206,12 +143,6 @@ public final class JsonSerialize {
 
         void add(byte[] b) {
             for (byte x : b) add(x);
-        }
-
-        void add(Bytes b) {
-            if (length + b.length > bytes.length) bytes = Arrays.copyOf(bytes, Math.max(2 * bytes.length, length + b.length));
-            System.arraycopy(b.bytes, 0, bytes, length, b.length);
-            length += b.length;
         }
 
         /** The characters of s, all under 0x80: one byte each. */
@@ -254,11 +185,7 @@ public final class JsonSerialize {
         out.add('"');
     }
 
-    /**
-     * The serializer of the single; with t > 1, the elements of a large array are split into t
-     * contiguous blocks, each written by its own task into its own buffer, appended in order.
-     */
-    static void write(Bytes out, Node n, int t) {
+    static void write(Bytes out, Node n) {
         switch (n.kind) {
             case BOOL -> out.ascii(((BoolNode) n).value ? "true" : "false");
             case INT -> out.ascii(Long.toString(((IntNode) n).value));
@@ -268,25 +195,9 @@ public final class JsonSerialize {
             case ARRAY -> {
                 ArrayList<Node> items = ((ArrayNode) n).items;
                 out.add('[');
-                if (t > 1 && items.size() >= PAR_MIN) {
-                    List<CompletableFuture<Bytes>> blocks = new ArrayList<>();
-                    for (int j = 0; j < t; j++) {
-                        int from = start(j, t, items.size()), to = start(j + 1, t, items.size());
-                        blocks.add(CompletableFuture.supplyAsync(() -> {
-                            Bytes part = new Bytes();
-                            for (int k = from; k < to; k++) {
-                                if (k > 0) part.add(',');
-                                write(part, items.get(k), 1);
-                            }
-                            return part;
-                        }, pool));
-                    }
-                    for (CompletableFuture<Bytes> b : blocks) out.add(b.join());
-                } else {
-                    for (int k = 0; k < items.size(); k++) {
-                        if (k > 0) out.add(',');
-                        write(out, items.get(k), t);
-                    }
+                for (int k = 0; k < items.size(); k++) {
+                    if (k > 0) out.add(',');
+                    write(out, items.get(k));
                 }
                 out.add(']');
             }
@@ -298,7 +209,7 @@ public final class JsonSerialize {
                     Pair m = members.get(k);
                     string(out, m.key());
                     out.add(':');
-                    write(out, m.value(), t);
+                    write(out, m.value());
                 }
                 out.add('}');
             }
@@ -318,34 +229,17 @@ public final class JsonSerialize {
         return Integer.toUnsignedLong(crc ^ 0xFFFFFFFF);
     }
 
-    /** BENCH_CPU when it holds a positive number, else the processors available. */
-    static int threads() {
-        try {
-            int t = Integer.parseInt(System.getenv("BENCH_CPU"));
-            if (t > 0) return t;
-        } catch (NumberFormatException e) {
-            // unset or not a number
-        }
-        return Runtime.getRuntime().availableProcessors();
-    }
-
     public static void main(String[] args) {
         int n = args.length > 0 ? Integer.parseInt(args[0]) : 1000;
-        int t = threads();
-        try (ExecutorService p = Executors.newFixedThreadPool(t)) {
-            pool = p;
-            long bytes = 0;
-            Bytes last = null;
-            for (int round = 0; round < 10; round++) {
-                last = null; // the previous text, collectable before the next tree is built
-                Node tree = build(n, t);
-                Bytes text = new Bytes();
-                write(text, tree, t);
-                tree = null; // the tree, collectable before the next one is built
-                bytes += text.length;
-                last = text;
-            }
-            System.out.println("bytes=" + bytes + " crc32=" + crc32(last));
+        long bytes = 0;
+        Bytes last = null;
+        for (int round = 0; round < 10; round++) {
+            Node tree = build(n);
+            Bytes text = new Bytes();
+            write(text, tree);
+            bytes += text.length;
+            last = text;
         }
+        System.out.println("bytes=" + bytes + " crc32=" + crc32(last));
     }
 }

@@ -492,7 +492,21 @@ Pour chaque tableau de chaque algorithme :
    d'égalité du §10 ; 30 manches coûtent trois fois plus pour un classement identique. **Pour le
    moment, les runs se font à 6 manches**, le moins qui donne un intervalle de rangs à 95 % : de
    la plus rapide à la plus lente, il couvre 96,9 % (93,75 % à 5 manches, sous le seuil). Les
-   ratios, les égalités et les scores gardent leur intervalle par bootstrap (§10). Une manche
+   ratios, les égalités et les scores gardent leur intervalle par bootstrap (§10).
+   **Ces manches se font en trois passages** (`make bench-all`, `PASSES=3`) : le run mesure chaque
+   algorithme une première fois avec 2 manches par tableau, puis le refait deux fois, chaque passage
+   avec son essai et sa manche d'échauffement, et ajoute ses manches aux résultats des précédents.
+   Des manches qui se suivent partagent l'état de la machine (cache de pages, mémoire, température,
+   ce qui a tourné avant) et se ressemblent plus que des manches prises à des heures d'écart : sur
+   les deux runs complets du 22 et du 23 décembre 2026, le ratio d'un programme opt tombait hors de
+   l'intervalle à 95 % du run précédent dans 20 % des cas au lieu de 5 %, un intervalle calculé sur
+   6 manches consécutives ignorant cette variation. Répartir les manches sur trois moments la fait
+   entrer dans la médiane et dans l'intervalle (§10, point 3), au même nombre de manches ; coûtent
+   les deux essais et les deux manches d'échauffement en plus (12 lancements par programme au lieu
+   de 8). Un passage ne s'ajoute qu'aux résultats du même
+   tableau (mêmes programmes, taille, réglages et machine) et des passages qui le précèdent, et
+   écarte les programmes sur le `MAX_TIME` du premier ; un programme écarté dans un passage l'est
+   du tableau. Une manche
    lance une fois chaque programme admis, dans un ordre tiré au hasard à chaque manche : une dérive
    de la machine (température, fréquence) se répartit sur tous les programmes au lieu de pénaliser
    ceux mesurés en dernier. Chaque exécution est un nouveau processus, entrée standard redirigée
@@ -568,7 +582,12 @@ où cette section dit « temps », le classement de la mémoire × temps lit « 
    mêmes manches avantagerait le programme qui a eu de la chance.
 3. **Ratio** : le temps de la cellule divisé par celui du programme de référence du tableau (§2),
    avec son intervalle de confiance à 95 % par bootstrap : on tire les manches avec remise, les
-   programmes d'une même manche restant ensemble. Une référence fixe garde les ratios stables quand
+   programmes d'une même manche restant ensemble. Quand les manches sont en passages (§9.1,
+   point 2), on tire d'abord les passages avec remise, puis les manches dans chaque passage tiré
+   (bootstrap à deux niveaux, Kalibera et Jones, « Rigorous Benchmarking in Reasonable Time »,
+   ISMM 2013) : l'intervalle couvre alors la variation d'un moment du run à l'autre, et pas
+   seulement celle d'une manche à la suivante. Le contrôle des programmes opt (§5.4) prend le même
+   bootstrap ; le duel (point 2) se mesure en une seule série. Une référence fixe garde les ratios stables quand
    un programme arrive ou change.
 4. **Égalité** : deux cellules sont à égalité si l'intervalle de confiance de leur rapport contient
    1 ou si leur écart est sous 3 %, l'ordre de grandeur de l'effet de la disposition du code

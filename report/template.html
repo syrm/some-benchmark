@@ -209,8 +209,10 @@ function prng(seed) {
 const hashStr = s => { let h = 2166136261; for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 16777619); return h | 0; };
 const quantiles = arr => { const s = Float64Array.from(arr).sort(); const at = q => s[Math.min(s.length - 1, Math.round(q * (s.length - 1)))]; return [at(0.025), at(0.975)]; };
 // The bootstrap of a row: BOOT resamples of its rounds, drawn with replacement, the programs of a
-// round staying together (§10.3). For each program the median of each resample; null when a program
-// has no runs (results measured before the rounds) or the programs do not have the same rounds.
+// round staying together (§10.3); with rounds measured in passes (row.perPass rounds each, §9.1), the
+// passes drawn with replacement first, then the rounds inside each one. For each program the median
+// of each resample; null when a program has no runs (results measured before the rounds) or the
+// programs do not have the same rounds.
 const bootCache = new WeakMap();
 function rowBoot(row, met) {
   let byMet = bootCache.get(row);
@@ -220,7 +222,13 @@ function rowBoot(row, met) {
   const n = progs.length ? runsOf(progs[0], met).length : 0;
   if (!n || n < 2 || progs.length !== row.programs.length || progs.some(p => runsOf(p, met).length !== n)) return byMet[met] = null;
   const rnd = prng(hashStr(row.algo + ' ' + row.size + ' ' + met)), buf = new Float64Array(n), out = new Map();
-  const idx = Array.from({length: BOOT}, () => Uint16Array.from({length: n}, () => Math.floor(rnd() * n)));
+  const k = row.perPass > 0 && row.perPass < n && n % row.perPass === 0 ? row.perPass : n, P = n / k;
+  const idx = Array.from({length: BOOT}, () => {
+    if (P === 1) return Uint16Array.from({length: n}, () => Math.floor(rnd() * n));
+    const ix = new Uint16Array(n);
+    for (let q = 0; q < P; q++) { const g = Math.floor(rnd() * P); for (let j = 0; j < k; j++) ix[q * k + j] = g * k + Math.floor(rnd() * k); }
+    return ix;
+  });
   for (const p of progs) {
     const v = runsOf(p, met), meds = new Float64Array(BOOT);
     for (let b = 0; b < BOOT; b++) { const ix = idx[b]; for (let i = 0; i < n; i++) buf[i] = v[ix[i]]; meds[b] = median(buf); }

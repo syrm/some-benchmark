@@ -72,7 +72,7 @@ func (c *config) duel(name, held, cand string) error {
 	}
 	var out []string
 	if len(t.measured) == 2 {
-		m, err := s.rounds(w, t, tmp)
+		m, err := s.rounds(w, t, tmp, s.seed, 1, 1, s.nRounds)
 		if err != nil {
 			return err
 		}
@@ -113,7 +113,7 @@ func duelVerdict(m *measurement, held, cand string) []string {
 		med[p.run.Label] = median(v)
 	}
 	ratio := med[cand] / med[held]
-	lo, hi := bootRatio(wall[cand], wall[held], rand.New(rand.NewPCG(m.Seed, 0xd0e1)))
+	lo, hi := bootRatio(wall[cand], wall[held], 0, rand.New(rand.NewPCG(m.Seed, 0xd0e1)))
 	gap := max(ratio, 1/ratio) - 1
 	var verdict string
 	switch {
