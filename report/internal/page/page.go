@@ -22,7 +22,7 @@ import (
 )
 
 // Version of the report, shown on the page.
-const Version = "1.9"
+const Version = "1.10"
 
 // Langs are the languages, in the order of the columns: key and name.
 var Langs = [][2]string{{"tenor", "Tenor"}, {"c", "C"}, {"rust", "Rust"}, {"zig", "Zig"}, {"nim", "Nim"},
@@ -141,8 +141,12 @@ func Build(root, cpu string) (*Data, error) {
 	// reason), and the share of the CPU time spent in libraries of other languages (make foreign).
 	algos := filepath.Join(root, "algos")
 	excluded := programTexts(filepath.Join(root, "report-exclude.txt"))
+	copies := programTexts(filepath.Join(root, "opt-copies.txt"))
 	for table, rows := range byTable {
 		for _, r := range rows {
+			if table == "opt" {
+				recheckOpt(r, copies)
+			}
 			shares := foreignShares(algos, r.Algo)
 			for _, p := range r.Programs {
 				note, err := libs.Note(libs.ProgramDir(algos, r.Algo, table, p.Name, p.Lang), p.Lang)
@@ -152,8 +156,8 @@ func Build(root, cpu string) (*Data, error) {
 				p.Note = note
 				p.Excluded = excluded[r.Algo+" "+p.Name]
 				if v := optVerdict(r, p.Name); v != nil {
-					p.Opt = optText(v)
-					if v.Status == "not-faster" && p.Excluded == "" {
+					p.Opt, p.OptMark = optText(v), optMark(v)
+					if optFails(v) && p.Excluded == "" {
 						p.Excluded = p.Opt
 					}
 				}

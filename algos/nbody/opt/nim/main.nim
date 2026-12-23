@@ -2,7 +2,9 @@
 # (family 3, memory layout, which annex A.9 names for Nim): `object` instead of `ref object`, the
 # seven float64 of each body stored in the array itself rather than behind a pointer to the heap.
 # A structure of arrays was 5 % slower than this array of objects (JOURNAL.md). Each step needs
-# the one before and has only ten pairs, too little to share between threads (family 1).
+# the one before and has only ten pairs, too little to share between threads (family 1). Each
+# pair is computed by a proc whose two bodies are {.noalias.} (family 5), as the disjoint slices
+# of rust-opt (JOURNAL.md, nbody); same operations in the same order.
 #
 # As in the single: five bodies (the Sun, Jupiter, Saturn, Uranus, Neptune), seven float64 each.
 # The Sun gets the opposite of the total momentum, then n steps of 0.01: the pair loop i < j with
@@ -24,22 +26,27 @@ proc planet(x, y, z, vx, vy, vz, mass: float64): Body =
   Body(x: x, y: y, z: z, vx: vx * DaysPerYear, vy: vy * DaysPerYear, vz: vz * DaysPerYear,
        mass: mass * SolarMass)
 
+# One pair i < j: a and b are two different bodies, which {.noalias.} tells the C compiler
+# (family 5).
+proc pair(a {.noalias.}, b {.noalias.}: var Body, dt: float64) =
+  let dx = a.x - b.x
+  let dy = a.y - b.y
+  let dz = a.z - b.z
+  let d2 = (dx * dx + dy * dy) + dz * dz
+  let mag = dt / (d2 * sqrt(d2))
+  let mi = a.mass
+  let mj = b.mass
+  a.vx -= (dx * mj) * mag
+  a.vy -= (dy * mj) * mag
+  a.vz -= (dz * mj) * mag
+  b.vx += (dx * mi) * mag
+  b.vy += (dy * mi) * mag
+  b.vz += (dz * mi) * mag
+
 proc advance(bodies: var array[5, Body], dt: float64) =
   for i in 0 ..< 5:
     for j in i + 1 ..< 5:
-      let dx = bodies[i].x - bodies[j].x
-      let dy = bodies[i].y - bodies[j].y
-      let dz = bodies[i].z - bodies[j].z
-      let d2 = (dx * dx + dy * dy) + dz * dz
-      let mag = dt / (d2 * sqrt(d2))
-      let mi = bodies[i].mass
-      let mj = bodies[j].mass
-      bodies[i].vx -= (dx * mj) * mag
-      bodies[i].vy -= (dy * mj) * mag
-      bodies[i].vz -= (dz * mj) * mag
-      bodies[j].vx += (dx * mi) * mag
-      bodies[j].vy += (dy * mi) * mag
-      bodies[j].vz += (dz * mi) * mag
+      pair(bodies[i], bodies[j], dt)
   for b in bodies.mitems:
     b.x += dt * b.vx
     b.y += dt * b.vy

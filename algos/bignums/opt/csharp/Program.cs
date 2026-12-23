@@ -1,7 +1,7 @@
 // bignums, opt (SPEC.md, §5.4 and annex A.1): the single program (csharp-single), plus family 1
 // (standard threads, free split). The rounds run one after the other; inside a round, its four
 // independent computations are taken one by one, longest first, from an atomic counter
-// (Interlocked) by min(BENCH_CPU, 4) threads (Thread, the calling one included), each with its own
+// (Interlocked) by min(BENCH_CPU, 2) threads (Thread, the calling one included), each with its own
 // integers. No other family is used: the limbs are already a uint[] of values (families 3 and 6);
 // forced inlining (family 4, AggressiveInlining) was not tried, without a toolchain to measure it.
 // The computations, on multiprecision naturals, each converted to decimal text: 6000! (f = f * k for
@@ -138,7 +138,7 @@ public static class Program
     public static void Main(string[] args)
     {
         int r = args.Length > 0 ? int.Parse(args[0]) : 1;
-        int threads = Math.Min(Threads(), Order.Length);
+        int threads = Math.Min(Threads(), 2); // at most 2 threads: fibonacci, the longest, sets the pace and the other three fit on the second; a third gained no time and cost memory (JOURNAL.md)
         var last = new (string Text, int Digits)[0];
         long digits = 0;
         for (int i = 0; i < r; i++)

@@ -1,8 +1,9 @@
-/* pidigits, opt (SPEC.md, §5.4 and annex A.10): a copy of the single program. The spigot is
- * sequential, each term needing the previous one, and no family of §5.4 is expected to win 3 % on
- * it: see JOURNAL.md, opt table. The single's description follows.
- *
- * pidigits, single (SPEC.md, annex A.10): Gibbons' spigot on multiprecision integers. For each term
+/* pidigits, opt (SPEC.md, §5.4 and annex A.10): a copy of the single program (c-single), as §5.4
+ * allows when no family gains 3 % of memory × time; the spigot is sequential, each term needing
+ * the previous one. mul_from forced inline by always_inline (family 4) took 0.984 × the single's
+ * memory × time in the bench of report v1.10 (95 % confidence interval 0.937 to 1.007)
+ * (JOURNAL.md, pidigits). The single's description follows. */
+/* pidigits, single (SPEC.md, annex A.10): Gibbons' spigot on multiprecision integers. For each term
  * k: acc = (acc + 2 * num) * (2k + 1), den = den * (2k + 1), num = num * k; when num <= acc, two
  * long divisions d3 = (3 * num + acc) / den and d4 = (4 * num + acc) / den; when they agree, d3 is
  * the next digit, printed (10 a line, then a tab and the count) and taken out:

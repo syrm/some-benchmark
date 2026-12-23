@@ -1,14 +1,15 @@
 /* nbody, opt table (SPEC.md §5.4): a copy of the single program (c-single), as §5.4 allows when no
- * family gains 3 %; the trials and their measurements are in JOURNAL.md. Each step needs the one
- * before and has only ten pairs, too little to share between threads (family 1); the bodies are
- * already structs in an array, and a structure of arrays was 28 % slower in C (family 3); clang
- * already inlines advance, and its one array leaves restrict nothing to tell (families 4 and 5).
- *
- * As in the single: five bodies (the Sun, Jupiter, Saturn, Uranus, Neptune), each a struct of seven
- * doubles in an array. The Sun gets the opposite of the total momentum, then n steps of 0.01: the
- * pair loop i < j with one square root per pair updates the velocities, then every position moves.
- * The energy is printed with 9 decimals before and after. Every sum and product is grouped as in
- * the annex. */
+ * family gains 3 % of memory × time. Each pair computed by a function whose two bodies are
+ * restrict pointers (family 5) took 0.987 × the single's memory × time in the bench of report
+ * v1.10 (95 % confidence interval 0.940 to 1.009). Each step needs the one before and has only ten
+ * pairs, too little to share between threads (family 1); a structure of arrays was 28 % slower in
+ * C (family 3) (JOURNAL.md, nbody). The single's description follows. */
+/* nbody, single table (SPEC.md, annex A.9), on one thread. Five bodies (the Sun, Jupiter, Saturn,
+ * Uranus, Neptune), each a struct of seven doubles in an array. The Sun gets the opposite of the
+ * total momentum, then n steps of 0.01: the pair loop i < j with one square root per pair updates
+ * the velocities, then every position moves. The energy is printed with 9 decimals before and
+ * after. Every sum and product is grouped as in the annex. Indices are size_t, as Rust's and Zig's:
+ * with int, clang (-O3) leaves the ten pairs of the loop rolled, 40 % slower. */
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>

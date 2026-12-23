@@ -1,6 +1,8 @@
 // jsonparse, opt (SPEC.md, §5.4 and annex A.5): a copy of the single program. No family of §5.4
-// wins 3 % on it: the parse, sequential, takes most of the time; a parallel walk and regions were
-// tried and measured slower: see JOURNAL.md, opt table. The single's description follows.
+// wins 3 % of memory × time on it: the parse, sequential, takes most of the time; a parallel walk
+// and regions were tried and measured slower, and letting the tree go once walked (family 8) gave
+// 0.999 × the single's memory × time, the native code already ending its life: see JOURNAL.md, opt
+// table. The single's description follows.
 //
 // jsonparse, table single (SPEC.md, annex A.5), Tenor, no library. The program writes the document
 // of n records itself as compact JSON (members in alphabetical order, every string through an

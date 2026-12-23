@@ -1,11 +1,14 @@
-// jsonparse, opt table (SPEC.md §5.4, annex A.5): a copy of the single program, as §5.4
-// allows when no family gains 3 %; the trials and their measurements are in JOURNAL.md. The
-// walk of the records split into BENCH_CPU blocks, each on its own thread of Parallel.For
-// (family 1), took 1.000 × the single's time on the bench machine: the parse, sequential,
-// takes most of the time, and the rounds may not run in parallel (§5.4). Splitting the parse
-// itself would need an extra pass over the text to find where the records start, which is more
-// work. The pairs of an object are already values (family 3), and C# has no standard arena
-// (family 7). The single's description follows.
+// jsonparse, opt table (SPEC.md §5.4, annex A.5): the single program with one family of §5.4,
+// family 8 (early release): the tree is let go once walked, so that the garbage collector may
+// take it back while the next one is parsed. In the single, the variable keeps it until its next
+// assignment: Main runs at tier 0, where a local holds its object until then, so two trees live
+// during each parse. The other families, tried (JOURNAL.md, opt table): the walk of the records
+// split into BENCH_CPU blocks, each on its own thread of Parallel.For (family 1), took 1.000 × the
+// single's time on the bench machine: the parse, sequential, takes most of the time, and the
+// rounds may not run in parallel (§5.4). Splitting the parse itself would need an extra pass over
+// the text to find where the records start, which is more work. The pairs of an object are
+// already values (family 3), and C# has no standard arena (family 7). The single's description
+// follows.
 //
 // jsonparse, table single (SPEC.md, annex A.5), C#, no library. The program writes the document of
 // n records itself as compact JSON (members in alphabetical order, every string through an escaping
@@ -518,6 +521,7 @@ static class Program
         {
             Node tree = Parse(text);
             c.Visit(tree);
+            tree = null; // family 8: the tree, collectable before the next one is parsed
         }
         Console.WriteLine(string.Create(CultureInfo.InvariantCulture,
             $"bytes={10L * text.Length} objects={c.Objects} arrays={c.Arrays} strings={c.Strings} stringBytes={c.StringBytes} trues={c.Trues} integers={c.Integers} quarters={c.Quarters}"));

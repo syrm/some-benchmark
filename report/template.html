@@ -87,6 +87,7 @@ td .plain{display:inline-block;padding:3px 10px}
 .det tr.excl td{color:var(--mute)}
 .dist circle{fill:var(--r2);fill-opacity:.45}.det table td.st .dist{display:block}
 .dash{color:var(--mute)}
+.om{color:var(--mute);font-weight:400}
 tr.det td{background:var(--soft);white-space:normal}tr.det>td{padding:12px 16px}
 .det table{width:100%}
 .det td:first-child,.det th:first-child{text-align:left}
@@ -208,8 +209,10 @@ function prng(seed) {
 const hashStr = s => { let h = 2166136261; for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 16777619); return h | 0; };
 const quantiles = arr => { const s = Float64Array.from(arr).sort(); const at = q => s[Math.min(s.length - 1, Math.round(q * (s.length - 1)))]; return [at(0.025), at(0.975)]; };
 // The bootstrap of a row: BOOT resamples of its rounds, drawn with replacement, the programs of a
-// round staying together (§10.3). For each program the median of each resample; null when a program
-// has no runs (results measured before the rounds) or the programs do not have the same rounds.
+// round staying together (§10.3); with rounds measured in passes (row.perPass rounds each, §9.1), the
+// passes drawn with replacement first, then the rounds inside each one. For each program the median
+// of each resample; null when a program has no runs (results measured before the rounds) or the
+// programs do not have the same rounds.
 const bootCache = new WeakMap();
 function rowBoot(row, met) {
   let byMet = bootCache.get(row);
@@ -219,7 +222,13 @@ function rowBoot(row, met) {
   const n = progs.length ? runsOf(progs[0], met).length : 0;
   if (!n || n < 2 || progs.length !== row.programs.length || progs.some(p => runsOf(p, met).length !== n)) return byMet[met] = null;
   const rnd = prng(hashStr(row.algo + ' ' + row.size + ' ' + met)), buf = new Float64Array(n), out = new Map();
-  const idx = Array.from({length: BOOT}, () => Uint16Array.from({length: n}, () => Math.floor(rnd() * n)));
+  const k = row.perPass > 0 && row.perPass < n && n % row.perPass === 0 ? row.perPass : n, P = n / k;
+  const idx = Array.from({length: BOOT}, () => {
+    if (P === 1) return Uint16Array.from({length: n}, () => Math.floor(rnd() * n));
+    const ix = new Uint16Array(n);
+    for (let q = 0; q < P; q++) { const g = Math.floor(rnd() * P); for (let j = 0; j < k; j++) ix[q * k + j] = g * k + Math.floor(rnd() * k); }
+    return ix;
+  });
   for (const p of progs) {
     const v = runsOf(p, met), meds = new Float64Array(BOOT);
     for (let b = 0; b < BOOT; b++) { const ix = idx[b]; for (let i = 0; i < n; i++) buf[i] = v[ix[i]]; meds[b] = median(buf); }
@@ -516,7 +525,7 @@ Le <b>mono-thread</b> est l'algorithme naïf sans astuce ; le <b>multi-thread</b
 threadring et virtualthreads mesurent les tâches légères du langage ou de son runtime : C, Rust, Zig et Nim, qui n'en ont pas, en sont absents. Une boucle d'événements n'est pas une tâche légère.</p>
 ${D.tables.opt ? `<h2>Le tableau optimisé</h2>
 <p>Il demande ce que donne chaque langage quand on utilise ce qu'il fournit lui-même (${sec('5.4')}). Il garde toutes les règles du langage pur (cœur à la main, structure imposée, aucune bibliothèque tierce) et le même travail que le mono-thread, à la même sortie,
-et n'y ajoute que sept familles, retenues parce qu'elles changent l'exécution du même travail et non le travail :</p>
+et n'y ajoute que huit familles, retenues parce qu'elles changent l'exécution du même travail et non le travail :</p>
 <ol>
 <li><b>Parallélisme standard, découpage libre</b> : threads, atomiques, verrous, pools et API parallèles de la bibliothèque standard ou livrés avec le compilateur (OpenMP en C), découpage dynamique, tâches légères du langage ; jamais sur des tours qui refont le même calcul.</li>
 <li><b>Constantes évaluées à la compilation</b>, par le compilateur seul ; jamais une table qui remplace une partie du calcul.</li>
@@ -525,10 +534,11 @@ et n'y ajoute que sept familles, retenues parce qu'elles changent l'exécution d
 <li><b>Informations d'aliasing</b> : <code>restrict</code>, <code>noalias</code>, <code>&amp;mut</code>.</li>
 <li><b>Monomorphisation</b> plutôt que des objets boxés.</li>
 <li><b>Régions et arènes du langage ou de sa bibliothèque standard</b> (<code>region</code> en Tenor, <code>ArenaAllocator</code> en Zig, <code>obstack</code> en C, <code>sync.Pool</code> en Go…) ; les langages sans arène standard gardent leur gestion mémoire par défaut.</li>
+<li><b>Libération anticipée</b> : libérer un tampon dès son dernier usage (<code>free</code>, <code>drop</code>, référence lâchée), ce que les autres tableaux interdisent ; jamais un ramasse-miettes forcé.</li>
 </ol>
 <p>Restent interdits : changer l'algorithme ou sauter du travail ; retirer un contrôle dans le code (<code>get_unchecked</code>, <code>@setRuntimeSafety(false)</code>…) ; un allocateur, un pool, une arène ou un ordonnanceur écrits à la main, ou une autre structure de données du cœur ;
 toute bibliothèque tierce (rayon, <code>bumpalo</code>…) ; le SIMD écrit à la main ; le réglage du ramasse-miettes ou du runtime et toute option de compilation différente ; la génération de code par un outil à part.
-Un programme optimisé doit battre d'au moins 3 %, intervalle de confiance compris, le meilleur programme mono- ou multi-thread de son langage ; sinon il reprend ce programme, essais consignés dans le journal. Le banc le vérifie : il mesure les programmes mono- et multi-thread du langage dans les mêmes manches que le programme optimisé, comme témoins non classés. Un programme optimisé qui ne les bat pas sort du classement, sauf copie justifiée listée dans <code>opt-copies.txt</code>.</p>` : ''}
+Un programme optimisé doit avoir une mémoire × temps (le classement principal) plus basse d'au moins 3 %, intervalle de confiance compris, que le meilleur programme mono- ou multi-thread de son langage ; sinon il reprend ce programme, essais consignés dans le journal. Le banc le vérifie : il mesure les programmes mono- et multi-thread du langage dans les mêmes manches que le programme optimisé, comme témoins non classés. Un programme optimisé qui ne les bat pas sort du classement, sauf copie justifiée listée dans <code>opt-copies.txt</code> : son chiffre, qui n'est pas meilleur que le témoin, porte la marque <span class="om">≈</span>, et son infobulle dit pourquoi il reste. La même marque signale un programme dont les témoins n'ont pas été mesurés.</p>` : ''}
 ${CATS.eco.some(k => D.tables[k]) ? `<h2>L'écosystème</h2>
 <p>Le cœur passe par une bibliothèque, utilisée comme ses utilisateurs l'utilisent (${sec('6')}). Elle est choisie par une échelle chiffrée, jamais la plus rapide (${sec('6.2')}) :
 1. le standard du langage ou de la plateforme ; 2. la bibliothèque dominante de fait, au moins deux fois plus utilisée que la deuxième ;
@@ -659,6 +669,9 @@ function render() {
       if (x.excluded) return `<td title="${esc(n + ' : écarté du classement\n' + x.excluded.join('\n') + '\n' + cellScoreTip(r, c, x, state.tbl, state.met))}"><span class="tip">Écarté</span></td>`;
       if (x.slow) return `<td title="${esc(n + '\n' + x.names.join('\n') + '\n' + cellScoreTip(r, c, x, state.tbl, state.met))}"><span class="chip ${x.cls}">${x.failed ? 'Échec' : `&gt; ${rowMax(r)} s`}</span></td>`;
       const p = x.p, notes = x.progs.filter(q => q.note).map(q => `† ${noteText(q.note)}`);
+      // In the opt table, a number not better than the witness of its language, kept by SPEC §5.4 (a copy
+      // listed in opt-copies.txt, a program without witness), is marked ≈; its tooltip says why it stays.
+      const om = state.tbl === 'opt' ? x.progs.find(q => q.optMark) : null;
       const ratio = RANKED(state.met) && c.rust && c.rust.progs && !unscored(r, c, state.tbl) ? x.v / c.rust.v : 0;
       // Tooltip: the program (or the libraries and their times), then median, ratio, rank, notes.
       const w = Math.max(...x.progs.map(q => libName(q).length));
@@ -670,8 +683,9 @@ function render() {
           (l !== 'rust' && c.rust && c.rust.progs ? (ref => `\nFace à Rust : temps réel ${fmtX(p.t / ref.t)}, mémoire ${fmtX(p.m / ref.m)}`)(parts(c.rust)) : ''))(parts(x)) : '') +
         (ratio ? `\nRatio : ×${ratio.toFixed(2).replace('.', ',')} la référence Rust` + (x.B && c.rust.B ? fmtCI(quantiles(Array.from(x.B, (v, b) => v / c.rust.B[b]))) : '') : '') +
         rankLines(x) +
-        (notes.length && x.progs.length === 1 ? '\n\n' + notes.join('\n') : ''); // the libraries of a cell with several are listed above
-      return `<td title="${esc(tip)}"><span class="${x.cls ? 'chip ' + x.cls : 'plain'}">${m.fmt(x.v)}${notes.length ? ' †' : ''}</span></td>`;
+        (notes.length && x.progs.length === 1 ? '\n\n' + notes.join('\n') : '') + // the libraries of a cell with several are listed above
+        (state.tbl === 'opt' ? x.progs.filter(q => q.opt).map(q => '\n\n' + (q.optMark ? `≈ ${q.optMark} : ` : '') + q.opt).join('') : '');
+      return `<td title="${esc(tip)}"><span class="${x.cls ? 'chip ' + x.cls : 'plain'}">${m.fmt(x.v)}${notes.length ? ' †' : ''}${om ? ' <span class="om">≈</span>' : ''}</span></td>`;
     }).join('');
     const key = state.tbl + r.algo, open = state.open.has(key);
     let det = '';
@@ -696,8 +710,8 @@ function render() {
       };
       const status = p => p.excluded ? [`écarté du classement : ${p.excluded}`, p.excluded, true]
         : p.foreign && p.foreign.pct > FOREIGN_MAX ? [`écarté du classement : ${p.foreign.pct.toFixed(1).replace('.', ',')} % du temps CPU dans ${Object.entries(p.foreign.libs).sort((a, b) => b[1] - a[1]).map(([k]) => k)[0] || "d'autres langages"}, au-delà de ${FOREIGN_MAX} %`, foreignTip(p.foreign), true]
-        : wit.includes(p) ? ['témoin, non classé', 'Témoin\nProgramme single ou multi mesuré dans les mêmes manches que les programmes opt, à la même taille : un programme opt doit être plus rapide de 3 % au moins que le meilleur de son langage (SPEC §5.4).', true]
-        : p.opt ? (([t, tip]) => [[t, p.opt.startsWith('Conforme') ? 'conforme au §5.4' : p.opt.startsWith('Copie') ? 'copie justifiée (§5.4)' : 'sans témoin (§5.4)'].filter(Boolean).join(' ; '), [tip, p.opt].filter(Boolean).join('\n\n')])(placed(p))
+        : wit.includes(p) ? ['témoin, non classé', 'Témoin\nProgramme single ou multi mesuré dans les mêmes manches que les programmes opt, à la même taille : un programme opt doit avoir une mémoire × temps plus basse de 3 % au moins que le meilleur de son langage (SPEC §5.4).', true]
+        : p.opt ? (([t, tip]) => [[t, p.opt.startsWith('Conforme') ? 'conforme au §5.4' : p.optMark === 'copie' ? '≈ pas meilleur que son témoin : copie autorisée (§5.4), raison au survol' : '≈ sans témoin (§5.4)'].filter(Boolean).join(' ; '), [tip, p.opt].filter(Boolean).join('\n\n')])(placed(p))
         : placed(p);
       // The status on one line, cut if too long: its tooltip gives the whole text, then the details.
       const stCell = ([text, tip]) => { const t = [text, tip && tip !== text ? tip : ''].filter(Boolean).join('\n\n'); return `<td class="st"${t ? ` title="${esc(t)}"` : ''}>${esc(text)}</td>`; };

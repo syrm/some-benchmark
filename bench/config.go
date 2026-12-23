@@ -23,6 +23,8 @@ type config struct {
 	tenorc      string
 	javaOpts    []string
 	nRounds     int    // rounds of the measurement: BENCH_RUNS, at least minRounds (SPEC §9.1); SMOKE: 1
+	passes      int    // BENCH_PASSES: passes of each table, their rounds shared out (SPEC §9.1); SMOKE: 1
+	pass        int    // BENCH_PASS: the one pass to measure, 1 to passes; 0: every pass, one after the other
 	seed        uint64 // BENCH_SEED: seed of the draws of order and padding; 0: a new one per table
 	table       string // multi, single, opt, eco-multi or eco-single: only that table; empty: every one
 	argsSingle  string
@@ -40,6 +42,7 @@ type config struct {
 	prefix   []string // taskset -c CPUS, before every measured program
 	cpuDesc  string
 	javaBase string // JAVA_TOOL_OPTIONS before setupCPU
+	cpuDone  bool   // setupCPU done
 }
 
 func env(name, def string) string {
@@ -73,6 +76,24 @@ func loadConfig(root string) (*config, error) {
 			return nil, exitf(2, "BENCH_RUNS must be a number of at least %d (SPEC §9.1): %s", minRounds, os.Getenv("BENCH_RUNS"))
 		}
 		c.nRounds = n
+	}
+	c.passes = 1
+	if v := os.Getenv("BENCH_PASSES"); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil || n < 1 || n > c.nRounds {
+			return nil, exitf(2, "BENCH_PASSES must be a number from 1 to the rounds (%d): %s", c.nRounds, v)
+		}
+		if c.smoke && n > 1 {
+			return nil, exitf(2, "SMOKE measures one round: BENCH_PASSES must be 1, not %d", n)
+		}
+		c.passes = n
+	}
+	if v := os.Getenv("BENCH_PASS"); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil || n < 1 || n > c.passes {
+			return nil, exitf(2, "BENCH_PASS must be a number from 1 to BENCH_PASSES (%d): %s", c.passes, v)
+		}
+		c.pass = n
 	}
 	if v := os.Getenv("BENCH_SEED"); v != "" {
 		seed, err := strconv.ParseUint(v, 10, 64)
@@ -110,6 +131,12 @@ func loadConfig(root string) (*config, error) {
 
 // setupCPU applies BENCH_CPU (see usage): the variables of the runtimes, and the pinning.
 func (c *config) setupCPU() error {
+	// Once per process: the passes of bench call it again, after tableCPU changed BENCH_CPU and
+	// JAVA_TOOL_OPTIONS for a table (tableCPU sets them again for each table from c.cpu).
+	if c.cpuDone {
+		return nil
+	}
+	c.cpuDone = true
 	v := os.Getenv("BENCH_CPU")
 	if v == "" {
 		return nil

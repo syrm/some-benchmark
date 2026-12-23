@@ -1,33 +1,33 @@
-6 manches (+1 d'échauffement), ordre tiré au hasard à chaque manche (graine 5203889910574325233).
+6 manches en 3 passages sur 3 (2 manches et 1 d'échauffement par passage), ordre tiré au hasard à chaque manche (graine 6239177032585600035).
 
 | Programme | Temps réel, médiane (s) | IC 95 % (s) | Min (s) | Max (s) | Temps CPU, médiane (s) | Mémoire, médiane (Mio) |
 |:---|---:|---:|---:|---:|---:|---:|
-| `c-single` (témoin, non classé) | 4.010 | 4.008 – 4.016 | 4.008 | 4.016 | 3.996 | 2.9 |
-| `c-opt` | 4.011 | 4.006 – 4.014 | 4.006 | 4.014 | 3.997 | 2.9 |
-| `rust-opt` | 4.190 | 4.188 – 4.201 | 4.188 | 4.201 | 4.175 | 2.7 |
-| `rust-single` (témoin, non classé) | 4.190 | 4.188 – 4.197 | 4.188 | 4.197 | 4.175 | 2.6 |
-| `java-single` (témoin, non classé) | 5.227 | 5.178 – 5.289 | 5.178 | 5.289 | 5.639 | 232.2 |
-| `java-opt` | 5.234 | 5.178 – 5.283 | 5.178 | 5.283 | 5.660 | 232.1 |
-| `go-opt` | 5.866 | 5.860 – 5.872 | 5.860 | 5.872 | 6.090 | 7.7 |
-| `go-single` (témoin, non classé) | 5.878 | 5.872 – 5.884 | 5.872 | 5.884 | 6.106 | 7.8 |
-| `zig-opt` | 5.937 | 5.935 – 5.939 | 5.935 | 5.939 | 5.917 | 2.9 |
-| `zig-single` (témoin, non classé) | 5.940 | 5.938 – 5.945 | 5.938 | 5.945 | 5.920 | 3.0 |
-| `tenor-single` (témoin, non classé) | 6.880 | 6.875 – 6.884 | 6.875 | 6.884 | 6.856 | 3.2 |
-| `tenor-opt` | 6.885 | 6.881 – 6.891 | 6.881 | 6.891 | 6.860 | 3.1 |
-| `csharp-opt` | 6.958 | 6.847 – 7.214 | 6.847 | 7.214 | 7.000 | 46.9 |
-| `csharp-single` (témoin, non classé) | 6.968 | 6.940 – 7.047 | 6.940 | 7.047 | 7.008 | 46.9 |
-| `nim-single` (témoin, non classé) | 7.655 | 7.645 – 7.669 | 7.645 | 7.669 | 7.629 | 4.6 |
-| `nim-opt` | 7.660 | 7.650 – 7.670 | 7.650 | 7.670 | 7.633 | 4.6 |
+| `rust-opt` | 4.201 | 4.194 – 4.208 | 4.194 | 4.208 | 4.188 | 2.7 |
+| `c-opt` | 4.228 | 4.014 – 4.238 | 4.014 | 4.238 | 4.215 | 2.9 |
+| `c-single` (témoin, non classé) | 4.232 | 4.223 – 4.243 | 4.223 | 4.243 | 4.219 | 2.9 |
+| `rust-single` (témoin, non classé) | 4.383 | 4.377 – 4.401 | 4.377 | 4.401 | 4.368 | 2.6 |
+| `java-opt` | 5.350 | 5.332 – 5.371 | 5.332 | 5.371 | 5.792 | 232.3 |
+| `java-single` (témoin, non classé) | 5.366 | 5.307 – 5.415 | 5.307 | 5.415 | 5.839 | 232.2 |
+| `zig-opt` | 5.377 | 5.370 – 5.387 | 5.370 | 5.387 | 5.361 | 2.9 |
+| `go-opt` | 5.875 | 5.870 – 5.891 | 5.870 | 5.891 | 6.098 | 7.8 |
+| `go-single` (témoin, non classé) | 5.879 | 5.869 – 5.894 | 5.869 | 5.894 | 6.103 | 7.8 |
+| `zig-single` (témoin, non classé) | 6.113 | 6.107 – 6.120 | 6.107 | 6.120 | 6.095 | 3.0 |
+| `csharp-single` (témoin, non classé) | 7.009 | 6.886 – 7.333 | 6.886 | 7.333 | 7.053 | 46.8 |
+| `tenor-single` (témoin, non classé) | 7.049 | 7.044 – 7.055 | 7.044 | 7.055 | 7.027 | 3.3 |
+| `tenor-opt` | 7.053 | 7.041 – 7.069 | 7.041 | 7.069 | 7.031 | 3.2 |
+| `csharp-opt` | 7.113 | 6.844 – 7.249 | 6.844 | 7.249 | 7.155 | 46.8 |
+| `nim-single` (témoin, non classé) | 7.707 | 7.639 – 7.711 | 7.639 | 7.711 | 7.683 | 4.6 |
+| `nim-opt` | 7.709 | 7.691 – 7.719 | 7.691 | 7.719 | 7.685 | 4.6 |
 
-Contrôle « Jamais plus lent » (SPEC §5.4) : chaque programme opt contre le plus rapide des programmes single et multi de son langage, mesurés dans les mêmes manches.
+Contrôle « Jamais moins bien en mémoire × temps » (SPEC §5.4) : chaque programme opt contre le meilleur des programmes single et multi de son langage en mémoire × temps, mesurés dans les mêmes manches.
 
-| Programme | Témoin | Rapport | IC 95 % | Verdict |
+| Programme | Témoin | Rapport mémoire × temps | IC 95 % | Verdict |
 |:---|:---|---:|---:|:---|
-| `rust-opt` | `rust-single` | 1.000 | 0.999 – 1.001 | copie justifiée : copy of rust-single; sequential spigot (JOURNAL.md, opt table) |
-| `c-opt` | `c-single` | 1.000 | 0.999 – 1.001 | copie justifiée : copy of c-single; sequential spigot (JOURNAL.md, opt table) |
-| `csharp-opt` | `csharp-single` | 0.999 | 0.980 – 1.018 | copie justifiée : copy of csharp-single; sequential spigot (JOURNAL.md, opt table) |
-| `go-opt` | `go-single` | 0.998 | 0.997 – 0.999 | copie justifiée : copy of go-single; sequential spigot (JOURNAL.md, opt table) |
-| `java-opt` | `java-single` | 1.001 | 0.992 – 1.015 | copie justifiée : copy of java-single; sequential spigot (JOURNAL.md, opt table) |
-| `nim-opt` | `nim-single` | 1.001 | 0.999 – 1.002 | copie justifiée : copy of nim-single; sequential spigot (JOURNAL.md, opt table) |
-| `tenor-opt` | `tenor-single` | 1.001 | 1.000 – 1.002 | copie justifiée : copy of tenor-single; sequential spigot (JOURNAL.md, opt table) |
-| `zig-opt` | `zig-single` | 0.999 | 0.999 – 1.000 | copie justifiée : copy of zig-single; sequential spigot (JOURNAL.md, opt table) |
+| `rust-opt` | `rust-single` | 0.986 | 0.938 – 0.998 | non conforme : moins de 3 % de gain ou IC qui atteint 1 |
+| `c-opt` | `c-single` | 0.979 | 0.961 – 1.007 | copie justifiée : copy of c-single; always_inline on mul_from (family 4) 0.98 x the single, interval up to 1.01, bench of v1.10 (JOURNAL.md, pidigits) |
+| `csharp-opt` | `csharp-single` | 1.017 | 0.974 – 1.039 | copie justifiée : copy of csharp-single; sequential spigot, AggressiveInlining on MulFrom 1.01 x (JOURNAL.md, opt table, pidigits) |
+| `go-opt` | `go-single` | 0.992 | 0.875 – 1.028 | copie justifiée : copy of go-single; sequential spigot (JOURNAL.md, opt table) |
+| `java-opt` | `java-single` | 0.998 | 0.990 – 1.006 | copie justifiée : copy of java-single; sequential spigot (JOURNAL.md, opt table) |
+| `nim-opt` | `nim-single` | 1.001 | 0.974 – 1.004 | copie justifiée : copy of nim-single; sequential spigot, {.inline.} on mulFrom 1.04 x (JOURNAL.md, opt table, pidigits) |
+| `tenor-opt` | `tenor-single` | 0.989 | 0.948 – 1.011 | copie justifiée : copy of tenor-single; sequential spigot (JOURNAL.md, opt table) |
+| `zig-opt` | `zig-single` | 0.846 | 0.844 – 0.863 | conforme |

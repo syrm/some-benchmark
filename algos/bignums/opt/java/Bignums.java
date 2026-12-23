@@ -1,7 +1,7 @@
 // bignums, opt (SPEC.md, §5.4 and annex A.1): the single program (java-single), plus family 1
 // (standard threads, free split). The rounds run one after the other; inside a round, its four
 // independent computations are taken one by one, longest first, from an atomic counter by
-// min(BENCH_CPU, 4) threads (Thread, the calling one included), each with its own integers. No
+// min(BENCH_CPU, 2) threads (Thread, the calling one included), each with its own integers. No
 // other family applies to Java: the limbs are already an int[] of primitives (families 3 and 6),
 // and Java has neither inlining control (family 4) nor a standard arena (family 7).
 // The computations, on multiprecision naturals, each converted to decimal text: 6000! (f = f * k for
@@ -292,7 +292,7 @@ public final class Bignums {
 
     public static void main(String[] args) throws InterruptedException {
         int r = args.length > 0 ? Integer.parseInt(args[0]) : 1;
-        int threads = Math.min(threads(), ORDER.length);
+        int threads = Math.min(threads(), 2); // at most 2 threads: fibonacci, the longest, sets the pace and the other three fit on the second; a third gained no time and cost memory (JOURNAL.md)
         Line[] last = new Line[0];
         long digits = 0;
         for (int i = 0; i < r; i++) {

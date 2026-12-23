@@ -1,13 +1,15 @@
-// bignums, opt (SPEC.md, §5.4 and annex A.1): the single program, plus family 1 (standard threads,
-// free split). The rounds run one after the other; inside a round, its four independent
-// computations are taken one by one, longest first, from an atomic counter by min(BENCH_CPU, 4)
-// threads (std.Thread, the main thread included), each with its own integers.
-// The computations, on multiprecision naturals, each converted to decimal text: 6000! (f = f * k for
-// k = 2..6000), fib(100000) (a = a + b, then a and b swapped), sqrt(2) to 1000 decimals
-// (s = 2 * 10^2000, x = 14 * 10^999, twelve Newton steps x = (x + s / x) / 2) and e to 1000
-// decimals (term = 10^1010, e = term, then term = term / k and e = e + term for k = 1..459, and
-// e = e / 10^10). The four run r times; the lines of the last round are printed, then the total
-// length of the 4r decimal texts.
+// bignums, opt (SPEC.md, §5.4 and annex A.1): a copy of the single program (zig-single), as §5.4
+// allows when no family gains 3 % of memory × time. The four computations of a round taken from an
+// atomic counter by two threads (family 1) took 1.071 × the single's memory × time in the bench of
+// report v1.10: each thread holds its own integers, which the time gained does not pay back
+// (JOURNAL.md, opt table). The single's description follows.
+//
+// bignums, single (SPEC.md, annex A.1): four computations on multiprecision naturals, each converted
+// to decimal text: 6000! (f = f * k for k = 2..6000), fib(100000) (a = a + b, then a and b
+// swapped), sqrt(2) to 1000 decimals (s = 2 * 10^2000, x = 14 * 10^999, twelve Newton steps
+// x = (x + s / x) / 2) and e to 1000 decimals (term = 10^1010, e = term, then term = term / k and
+// e = e + term for k = 1..459, and e = e / 10^10). The four run r times on one thread; the lines of
+// the last round are printed, then the total length of the 4r decimal texts.
 // The arithmetic is written here: 32-bit limbs in base 2^32, least significant first, no leading
 // zero limb, in a std.ArrayList grown to twice its capacity at least; 64-bit intermediate products
 // and carries; one-pass addition, and multiplication and division by a one-limb number; Knuth's
@@ -290,43 +292,14 @@ fn euler() Line {
     return decimals("e", t.items);
 }
 
-/// The four computations of a round, longest first, each with the index of its line.
-const tasks = [_]struct { usize, *const fn () Line }{
-    .{ 1, &fibonacci }, .{ 0, &factorial }, .{ 2, &sqrt2 }, .{ 3, &euler },
-};
-
-/// Takes the computations of the round one by one from the counter until none is left.
-fn work(next: *std.atomic.Value(usize), lines: *[tasks.len]Line) void {
-    while (true) {
-        const i = next.fetchAdd(1, .monotonic);
-        if (i >= tasks.len) return;
-        const index, const run = tasks[i];
-        lines[index] = run();
-    }
-}
-
-/// BENCH_CPU when it holds a positive number, else the processors available.
-fn threads(environ: *const std.process.Environ.Map) usize {
-    if (environ.get("BENCH_CPU")) |v| {
-        const n = std.fmt.parseInt(usize, v, 10) catch 0;
-        if (n > 0) return n;
-    }
-    return std.Thread.getCpuCount() catch 1;
-}
-
 pub fn main(init: std.process.Init) !void {
     const args = try init.minimal.args.toSlice(init.arena.allocator());
     const r = if (args.len > 1) std.fmt.parseInt(usize, args[1], 10) catch 1 else 1;
-    var helpers: [tasks.len - 1]std.Thread = undefined;
-    const spawned = helpers[0 .. @min(threads(init.environ_map), tasks.len) - 1];
-    var last: [tasks.len]Line = @splat(.{ .text = &.{}, .digits = 0 });
+    var last: [4]Line = @splat(.{ .text = &.{}, .digits = 0 });
     var digits: usize = 0;
     for (0..r) |_| {
         for (last) |l| allocator.free(l.text);
-        var next: std.atomic.Value(usize) = .init(0);
-        for (spawned) |*t| t.* = try std.Thread.spawn(.{}, work, .{ &next, &last });
-        work(&next, &last);
-        for (spawned) |t| t.join();
+        last = .{ factorial(), fibonacci(), sqrt2(), euler() };
         for (last) |l| digits += l.digits;
     }
     var buffer: [4096]u8 = undefined;

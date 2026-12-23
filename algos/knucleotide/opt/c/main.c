@@ -1,14 +1,16 @@
 /* k-nucleotide, opt table (SPEC.md, section 5.4 and annex A.7): the algorithm and the hash table of
- * the single table, with three families of section 5.4.
+ * the single table, with four families of section 5.4.
  * - Family 1, standard threads with a free split: the positions of each of the 7 tables (the
  *   frequencies of k = 1 and 2, then the 5 motifs) are cut into BENCH_CPU contiguous blocks, each
  *   counted into its own table. BENCH_CPU threads (pthread) take the 7 x BENCH_CPU blocks one by
  *   one from an atomic counter, the largest k first. The thread that finishes the last block of a
  *   table adds the occupied slots of its blocks 1..BENCH_CPU-1, in slot order, into block 0 (as
- *   the multi table does), while the other threads go on counting; the main thread then prints
- *   the 7 tables in order.
+ *   the multi table does) and writes its lines into its own buffer (open_memstream), while the
+ *   other threads go on counting; the buffers are printed in order at the end.
  * - Families 2 and 4: the counting loop is forced inline (always_inline) at a call with each k as
  *   a constant, so that the compiler specializes the loop of k of each table.
+ * - Family 8, early release: each table is freed as soon as its lines are written, instead of
+ *   living until the 7 tables are printed.
  * The sequence THREE is read from standard input, each letter converted once to a code 0-3; the
  * key of every k-mer is recomputed at each position by a loop of k (key * 4 + code, 64 bits). The
  * hash table is the one the annex imposes, written here: open addressing, uint64 keys and uint32
@@ -115,7 +117,7 @@ static int by_count(const void *a, const void *b) {
     return (x->key > y->key) - (x->key < y->key);
 }
 
-static void frequencies(const Table *t, size_t len, int k) {
+static void frequencies(FILE *out, const Table *t, size_t len, int k) {
     Entry *e = malloc(t->size * sizeof *e);
     size_t n = 0;
     for (size_t i = 0; i < (size_t)1 << t->bits; i++)
@@ -126,16 +128,16 @@ static void frequencies(const Table *t, size_t len, int k) {
         char text[32];
         for (int j = 0; j < k; j++) text[j] = "ACGT"[(e[i].key >> (2 * (k - 1 - j))) & 3];
         text[k] = 0;
-        printf("%s %.3f\n", text, 100.0 * e[i].count / total);
+        fprintf(out, "%s %.3f\n", text, 100.0 * e[i].count / total);
     }
-    printf("\n");
+    fputc('\n', out);
     free(e);
 }
 
-static void occurrences(const Table *t, const char *motif) {
+static void occurrences(FILE *out, const Table *t, const char *motif) {
     uint64_t key = 0;
     for (const char *c = motif; *c; c++) key = key * 4 + code((unsigned char)*c);
-    printf("%u\t%s\t%zu\n", table_get(t, key), motif, t->size);
+    fprintf(out, "%u\t%s\t%zu\n", table_get(t, key), motif, t->size);
 }
 
 /* BENCH_CPU when it holds a positive number, else the number of logical processors. */
@@ -156,6 +158,7 @@ static int nt;
 static Table *blocks;            /* block b of table task: blocks[task * nt + b]; block 0 gets the merge */
 static atomic_int blocks_left[7]; /* blocks of each table not counted yet */
 static atomic_int next_block;    /* the next block to count, in the order: largest k first */
+static struct { char *p; size_t len; } texts[7]; /* the lines of each table, in output order */
 
 static void *worker(void *arg) {
     (void)arg;
@@ -173,6 +176,16 @@ static void *worker(void *arg) {
                 if (other->counts[j] != 0) table_add(&blocks[task * nt], other->keys[j], other->counts[j]);
             table_free(other);
         }
+        Table *merged = &blocks[task * nt];
+        FILE *out = open_memstream(&texts[task].p, &texts[task].len);
+        if (!out) {
+            perror("open_memstream");
+            exit(1);
+        }
+        if (task < 2) frequencies(out, merged, len, k);
+        else occurrences(out, merged, motifs[task - 2]);
+        fclose(out);
+        table_free(merged); /* family 8: the table, freed once its lines are written */
     }
     return NULL;
 }
@@ -222,10 +235,8 @@ int main(void) {
     }
     for (int t = 0; t < nt; t++) pthread_join(th[t], NULL);
     for (int task = 0; task < 7; task++) {
-        Table *t = &blocks[task * nt];
-        if (task < 2) frequencies(t, len, task_k[task]);
-        else occurrences(t, motifs[task - 2]);
-        table_free(t);
+        fwrite(texts[task].p, 1, texts[task].len, stdout);
+        free(texts[task].p);
     }
     free(blocks);
     free((void *)seq);

@@ -1,14 +1,16 @@
 // k-nucleotide, opt table (SPEC.md, section 5.4 and annex A.7): the algorithm and the hash table of
-// the single table, with two families of section 5.4.
+// the single table, with three families of section 5.4.
 // - Family 1, standard threads with a free split: the positions of each of the 7 tables (the
 //   frequencies of k = 1 and 2, then the 5 motifs) are cut into BENCH_CPU contiguous blocks, each
 //   counted into its own table. BENCH_CPU threads (std.Thread) take the 7 x BENCH_CPU blocks one
 //   by one from an atomic counter, the largest k first. The thread that finishes the last block of
 //   a table adds the occupied slots of its blocks 1..BENCH_CPU-1, in slot order, into block 0 (as
-//   the multi table does), while the other threads go on counting; the main thread then prints the
-//   7 tables in order.
+//   the multi table does) and writes its lines into its own buffer, while the other threads go on
+//   counting; the buffers are printed in order at the end.
 // - Family 2: k is comptime-known in the counting loop (inline switch prongs), so that the
 //   compiler specializes the loop of k of each table.
+// - Family 8, early release: the raw input is freed as soon as the sequence THREE is extracted,
+//   and each table as soon as its lines are written, instead of living until the 7 are printed.
 // The sequence THREE is read from standard input, each letter converted once to a code 0-3; the
 // key of every k-mer is recomputed at each position by a loop of k (key * 4 + code, 64 bits). The
 // hash table is the one the annex imposes, written here: open addressing, u64 keys and u32 counts
@@ -179,6 +181,8 @@ const Shared = struct {
     left: [7]std.atomic.Value(usize),
     /// The next block to count, in the order: largest k first.
     next: std.atomic.Value(usize) = .init(0),
+    /// The lines of each table, in output order.
+    texts: [7][]u8 = undefined,
 };
 
 fn worker(s: *Shared) void {
@@ -206,6 +210,10 @@ fn work(s: *Shared) !void {
             }
             other.deinit();
         }
+        var text: std.Io.Writer.Allocating = .init(allocator);
+        if (task < 2) try frequencies(&text.writer, merged, s.seq.len, k) else try occurrences(&text.writer, merged, motifs[task - 2]);
+        s.texts[task] = try text.toOwnedSlice();
+        merged.deinit(); // family 8: the table, freed once its lines are written
     }
 }
 
@@ -242,7 +250,9 @@ pub fn main(init: std.process.Init) !void {
     const nt = try threads(init.environ_map);
     var stdin_buffer: [1 << 16]u8 = undefined;
     var stdin_reader = std.Io.File.stdin().readerStreaming(init.io, &stdin_buffer);
-    const seq = try readSequence(try stdin_reader.interface.allocRemaining(allocator, .unlimited));
+    const input = try stdin_reader.interface.allocRemaining(allocator, .unlimited);
+    const seq = try readSequence(input);
+    allocator.free(input); // family 8: the raw input, freed once THREE is extracted
     var shared: Shared = .{ .seq = seq, .nt = nt, .blocks = try allocator.alloc(Table, 7 * nt), .left = undefined };
     for (&shared.left) |*left| left.* = .init(nt);
     const running = try allocator.alloc(std.Thread, nt);
@@ -251,10 +261,9 @@ pub fn main(init: std.process.Init) !void {
     var stdout_buffer: [1 << 16]u8 = undefined;
     var stdout_writer = std.Io.File.stdout().writerStreaming(init.io, &stdout_buffer);
     const out = &stdout_writer.interface;
-    for (0..7) |task| {
-        const table = &shared.blocks[task * nt];
-        if (task < 2) try frequencies(out, table, seq.len, task_k[task]) else try occurrences(out, table, motifs[task - 2]);
-        table.deinit();
+    for (shared.texts) |text| {
+        try out.writeAll(text);
+        allocator.free(text);
     }
     try out.flush();
 }

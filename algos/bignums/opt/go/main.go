@@ -1,7 +1,7 @@
 // bignums, opt (SPEC.md, §5.4 and annex A.1): the single program (go-single), plus family 1
 // (goroutines, free split). The rounds run one after the other; inside a round, its four
 // independent computations are taken one by one, longest first, from an atomic counter by
-// min(BENCH_CPU, 4) goroutines (the calling one included), each with its own integers. No other
+// min(BENCH_CPU, 2) goroutines (the calling one included), each with its own integers. No other
 // family is used: the limbs are already a slice of uint32 values (family 3), Go can only forbid
 // inlining (family 4), and the few arrays a round allocates weigh little next to its limb loops
 // (family 7, sync.Pool).
@@ -329,7 +329,7 @@ func main() {
 			r = v
 		}
 	}
-	workers := min(threads(), len(tasks))
+	workers := min(threads(), 2) // at most 2 threads: fibonacci, the longest, sets the pace and the other three fit on the second; a third gained no time and cost memory (JOURNAL.md)
 	var last [4]line
 	digits := 0
 	for range r {

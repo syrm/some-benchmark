@@ -17,13 +17,23 @@ import (
 	"somebenchmark/bench/internal/ui"
 )
 
-// The measurement of a table (SPEC §9.1, point 2 and 3): a warmup round that is not counted, then
-// rounds rounds; a round runs each admitted program once, in an order drawn at random for that
-// round. Each run is a new process, its standard input redirected from the input file and its
+// The measurement of a table (SPEC §9.1, point 2 and 3), in one or more passes (BENCH_PASSES): each
+// pass a warmup round that is not counted, then its share of the rounds; a round runs each admitted
+// program once, in an order drawn at random for that round. Each run is a new process, its standard input redirected from the input file and its
 // output written to a file in memory (tmpfs), whose SHA-256 is checked after the run, out of the
 // measured time: a single wrong output, failure or run over MAX_TIME leaves the program out of the
 // table. The size of the environment changes at each run (BENCH_PAD, 0 to maxPad bytes) and address
-// space randomization stays on, so that the layout of the stack and code is noise, not a bias.
+// space randomization stays on, so that the layout of the stack and code is noise, not a bias. The
+// empty program runs without randomization (launch -R): no hot loop for the layout to bias, and its
+// peak resident set, the fixed part of every measurement, is then exact rather than moved by 100 to
+// 170 KiB from run to run.
+//
+// The passes of a table run at different moments (make bench-all measures every algorithm once, then
+// again): the state of the machine (page cache, memory, temperature, what ran before) changes
+// between them more than inside one, so that rounds measured together look more alike than rounds
+// of another moment. Each pass adds its rounds to the results of the previous ones, numbered on, and
+// the confidence intervals draw the passes first, then the rounds inside each one (bootGroups, after
+// Kalibera and Jones, 2013), so that they take that variation in.
 
 // maxPad is the largest padding of the environment, in bytes.
 const maxPad = 4096
@@ -36,13 +46,17 @@ const minRounds = 6
 // by round (every program has one run per round), and the programs it left out.
 type measurement struct {
 	Seed     uint64
-	Rounds   int
-	Warmup   int
+	Rounds   int // counted rounds, of every pass measured
+	Passes   int // passes of the table (BENCH_PASSES)
+	Done     int // passes measured
+	PerPass  int // counted rounds of each pass
+	Warmup   int // of each pass
 	Start    time.Time
 	Out      string // directory of the outputs
 	Results  []*programRuns
 	Table    string       // the table measured
-	OptCheck []optVerdict // of the opt table: the rule "Jamais plus lent" (optCheck)
+	NoASLR   bool         // runs without address space randomization: the empty program only (SPEC §9.1, point 3)
+	OptCheck []optVerdict // of the opt table: the rule "Jamais moins bien en mémoire × temps" (optCheck)
 	slow     []string
 	failed   []string
 }
@@ -56,18 +70,23 @@ type programRuns struct {
 type runSample struct {
 	proc.Sample
 	Round, Order, Pad int
+	Pass              int // 1 to Passes
 }
 
-// rounds measures the programs t admitted, on the workload w.
-func (s *session) rounds(w workload, t *trial, tmp string) (*measurement, error) {
-	m := &measurement{Seed: s.seed, Rounds: s.nRounds, Warmup: 1, Start: time.Now().UTC()}
+// rounds measures the programs t admitted, on the workload w: pass number pass of passes, its
+// perPass counted rounds numbered from (pass-1) × perPass, the order and padding drawn from seed
+// (0: a new one) and the pass.
+func (s *session) rounds(w workload, t *trial, tmp string, seed uint64, pass, passes, perPass int) (*measurement, error) {
+	m := &measurement{Seed: seed, Rounds: perPass, Passes: passes, Done: 1, PerPass: perPass, Warmup: 1,
+		Start: time.Now().UTC(), NoASLR: s.algo.Name == startupAlgo}
 	if s.smoke {
 		m.Warmup = 0
 	}
 	if m.Seed == 0 {
 		m.Seed = rand.Uint64()
 	}
-	rng := rand.New(rand.NewPCG(m.Seed, 0x9e3779b97f4a7c15))
+	// Pass 1 draws as a measurement in one pass; every other pass on a stream of its own.
+	rng := rand.New(rand.NewPCG(m.Seed, 0x9e3779b97f4a7c15+uint64(pass-1)))
 	dir, err := memDir(tmp)
 	if err != nil {
 		return nil, err
@@ -92,10 +111,15 @@ func (s *session) rounds(w workload, t *trial, tmp string) (*measurement, error)
 	base := os.Environ()
 	outFile := filepath.Join(dir, "out")
 	total := m.Warmup + m.Rounds
+	first := (pass - 1) * perPass // number of the first counted round of this pass
+	passDesc := ""
+	if passes > 1 {
+		passDesc = fmt.Sprintf(", pass %d/%d", pass, passes)
+	}
 	for round := -m.Warmup; round < m.Rounds; round++ {
 		order := slices.Clone(m.Results)
 		rng.Shuffle(len(order), func(i, j int) { order[i], order[j] = order[j], order[i] })
-		ui.Log("%sround %d/%d%s%s", ui.Dim, round+m.Warmup+1, total, map[bool]string{true: " (warmup)"}[round < 0], ui.Reset)
+		ui.Log("%sround %d/%d%s%s%s", ui.Dim, round+m.Warmup+1, total, passDesc, map[bool]string{true: " (warmup)"}[round < 0], ui.Reset)
 		for pos, p := range order {
 			if live[p.run.Label] == nil {
 				continue
@@ -106,7 +130,7 @@ func (s *session) rounds(w workload, t *trial, tmp string) (*measurement, error)
 			if err != nil {
 				return nil, err
 			}
-			sample := proc.Measure(append(append([]string{}, s.prefix...), p.run.Argv(w.args)...), w.input, out, limit, env, launcher)
+			sample := proc.Measure(append(append([]string{}, s.prefix...), p.run.Argv(w.args)...), w.input, out, limit, env, launcher, m.NoASLR)
 			out.Close()
 			reason := ""
 			switch {
@@ -133,7 +157,7 @@ func (s *session) rounds(w workload, t *trial, tmp string) (*measurement, error)
 				continue
 			}
 			if round >= 0 {
-				p.runs = append(p.runs, runSample{Sample: sample, Round: round, Order: pos, Pad: pad})
+				p.runs = append(p.runs, runSample{Sample: sample, Round: first + round, Order: pos, Pad: pad, Pass: pass})
 			}
 		}
 	}
@@ -208,6 +232,7 @@ type jsonMedian struct {
 func (m *measurement) writeJSON(path string) error {
 	type meas struct {
 		Round  int       `json:"round"`
+		Pass   int       `json:"pass"`
 		Order  int       `json:"order"`
 		Pad    int       `json:"env_pad"`
 		Wall   jsonValue `json:"time_wall_clock"`
@@ -234,8 +259,12 @@ func (m *measurement) writeJSON(path string) error {
 			Rules     int          `json:"rules"`
 			Seed      uint64       `json:"seed"`
 			Rounds    int          `json:"rounds"`
+			Passes    int          `json:"passes"`
+			Done      int          `json:"passes_done"`
+			PerPass   int          `json:"rounds_per_pass"`
 			Warmup    int          `json:"warmup"`
 			MaxPad    int          `json:"env_pad_max"`
+			NoASLR    bool         `json:"no_aslr,omitempty"`
 			Start     string       `json:"start_time"`
 			Witnesses []string     `json:"witnesses,omitempty"`
 			OptCheck  []optVerdict `json:"opt_check,omitempty"`
@@ -245,6 +274,8 @@ func (m *measurement) writeJSON(path string) error {
 	}{Schema: 2, Primary: "time_wall_clock", Results: []result{}}
 	doc.Metadata.Tool, doc.Metadata.Rules, doc.Metadata.Seed = "bench", measureRules, m.Seed
 	doc.Metadata.Rounds, doc.Metadata.Warmup, doc.Metadata.MaxPad = m.Rounds, m.Warmup, maxPad
+	doc.Metadata.Passes, doc.Metadata.Done, doc.Metadata.PerPass = m.Passes, m.Done, m.PerPass
+	doc.Metadata.NoASLR = m.NoASLR
 	doc.Metadata.Start = m.Start.Format(time.RFC3339)
 	doc.Metadata.OptCheck = m.OptCheck
 	for _, p := range m.Results {
@@ -256,7 +287,7 @@ func (m *measurement) writeJSON(path string) error {
 		r := result{Command: p.cmd, Name: p.run.Label}
 		var wall, cpu, mem []float64
 		for _, s := range p.runs {
-			x := meas{Round: s.Round, Order: s.Order, Pad: s.Pad, Status: s.Code,
+			x := meas{Round: s.Round, Pass: s.Pass, Order: s.Order, Pad: s.Pad, Status: s.Code,
 				Wall: jsonValue{s.Wall.Seconds(), "second"}, CPU: jsonValue{(s.User + s.Sys).Seconds(), "second"},
 				User: jsonValue{s.User.Seconds(), "second"}, Sys: jsonValue{s.Sys.Seconds(), "second"},
 				Mem: jsonValue{float64(s.MaxRSS), "byte"}}
@@ -286,7 +317,12 @@ func summary(v []float64) jsonMedian {
 // markdown is the table of the measurement: one line per program, by median wall time.
 func (m *measurement) markdown() string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "%d manches (+%d d'échauffement), ordre tiré au hasard à chaque manche (graine %d).\n\n", m.Rounds, m.Warmup, m.Seed)
+	if m.Passes > 1 {
+		fmt.Fprintf(&b, "%d manches en %d passages sur %d (%d manches et 1 d'échauffement par passage), ordre tiré au hasard à chaque manche (graine %d).\n\n",
+			m.Rounds, m.Done, m.Passes, m.PerPass, m.Seed)
+	} else {
+		fmt.Fprintf(&b, "%d manches (+%d d'échauffement), ordre tiré au hasard à chaque manche (graine %d).\n\n", m.Rounds, m.Warmup, m.Seed)
+	}
 	b.WriteString("| Programme | Temps réel, médiane (s) | IC 95 % (s) | Min (s) | Max (s) | Temps CPU, médiane (s) | Mémoire, médiane (Mio) |\n|:---|---:|---:|---:|---:|---:|---:|\n")
 	type line struct {
 		name           string

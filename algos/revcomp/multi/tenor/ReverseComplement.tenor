@@ -6,6 +6,7 @@
 // splitting into lines and writing stay on the main thread.
 
 import tenor.io.IOException;
+import tenor.util.Arrays;
 import tenor.math.Numbers;
 
 public class ReverseComplement {
@@ -97,10 +98,8 @@ public class ReverseComplement {
         boolean started = false;
         uint64 pos = 0;
         while (pos < size) {
-            uint64 eol = pos;
-            while (eol < size and input[eol] != 10) {
-                eol = eol + 1;
-            }
+            // End of the line by the standard byte search (size when the last line has no newline).
+            uint64 eol = Arrays.indexOfByte(input, pos, size, (uint8) 10);
             uint64 next = eol + 1 < size ? eol + 1 : size;
             if (input[pos] == 62) {
                 if (started) {

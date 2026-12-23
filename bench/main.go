@@ -53,7 +53,11 @@ Every program compiled into ALGO/bin/ comes with ALGO/bin/LABEL.run, the command
 it (without arguments); check, bench, verify, calibrate and foreign only read those files.
 
 Environment: LANGS (languages to keep, e.g. 'tenor c rust'), FILTER (regular expression on labels,
-e.g. '^(tenor|rust-7)$'), BENCH_RUNS (rounds, default and minimum 6), BENCH_SEED (seed of the
+e.g. '^(tenor|rust-7)$'), BENCH_RUNS (rounds, default and minimum 6), BENCH_PASSES (default 1:
+passes of each table, the rounds shared out between them, each with its own trial and warmup, the
+confidence intervals drawing the passes then their rounds; make bench-all measures every algorithm
+once per pass, PASSES=3), BENCH_PASS (the one pass to measure, which adds its rounds to the results
+of the passes before it; default: every pass, one after the other), BENCH_SEED (seed of the
 order and of the environment padding; default: a new one, recorded in the results), JAVA_OPTS, TENORC (default
 tenorc), BENCH_CPU (threads of every program, see below), BENCH_PIN (0: no pinning), TABLE
 (multi, single, opt, eco-multi or eco-single: only that table), ARGS_SINGLE (size of the

@@ -1,41 +1,41 @@
-6 manches (+1 d'échauffement), ordre tiré au hasard à chaque manche (graine 2948691246507774229).
+6 manches en 3 passages sur 3 (2 manches et 1 d'échauffement par passage), ordre tiré au hasard à chaque manche (graine 2880329195454043371).
 
 | Programme | Temps réel, médiane (s) | IC 95 % (s) | Min (s) | Max (s) | Temps CPU, médiane (s) | Mémoire, médiane (Mio) |
 |:---|---:|---:|---:|---:|---:|---:|
-| `tenor-opt` | 0.411 | 0.410 – 0.412 | 0.410 | 0.412 | 1.214 | 4.7 |
-| `tenor` (témoin, non classé) | 0.645 | 0.644 – 0.649 | 0.644 | 0.649 | 1.215 | 4.6 |
-| `c-opt` | 0.865 | 0.862 – 0.866 | 0.862 | 0.866 | 2.574 | 4.1 |
-| `nim-opt` | 0.875 | 0.872 – 0.875 | 0.872 | 0.875 | 2.600 | 4.4 |
-| `go-opt` | 0.894 | 0.893 – 0.895 | 0.893 | 0.895 | 2.657 | 4.0 |
-| `zig-opt` | 0.898 | 0.891 – 0.899 | 0.891 | 0.899 | 2.668 | 5.1 |
-| `rust-opt` | 0.900 | 0.898 – 0.900 | 0.898 | 0.900 | 2.677 | 4.1 |
-| `csharp-opt` | 0.975 | 0.971 – 0.977 | 0.971 | 0.977 | 2.766 | 33.5 |
-| `java-opt` | 1.000 | 0.993 – 1.008 | 0.993 | 1.008 | 2.848 | 43.3 |
-| `tenor-single` (témoin, non classé) | 1.203 | 1.202 – 1.203 | 1.202 | 1.203 | 1.198 | 2.7 |
-| `c` (témoin, non classé) | 1.437 | 1.436 – 1.438 | 1.436 | 1.438 | 2.552 | 4.1 |
-| `nim` (témoin, non classé) | 1.467 | 1.463 – 1.470 | 1.463 | 1.470 | 2.595 | 4.4 |
-| `rust` (témoin, non classé) | 1.494 | 1.487 – 1.497 | 1.487 | 1.497 | 2.658 | 4.1 |
-| `go` (témoin, non classé) | 1.494 | 1.494 – 1.496 | 1.494 | 1.496 | 2.661 | 4.0 |
-| `zig` (témoin, non classé) | 1.496 | 1.491 – 1.496 | 1.491 | 1.496 | 2.668 | 5.1 |
-| `csharp` (témoin, non classé) | 1.586 | 1.584 – 1.588 | 1.584 | 1.588 | 2.762 | 33.1 |
-| `java` (témoin, non classé) | 1.612 | 1.601 – 1.618 | 1.601 | 1.618 | 2.891 | 45.0 |
-| `nim-single` (témoin, non classé) | 2.599 | 2.595 – 2.601 | 2.595 | 2.601 | 2.592 | 2.1 |
-| `c-single` (témoin, non classé) | 2.650 | 2.648 – 2.651 | 2.648 | 2.651 | 2.642 | 2.2 |
-| `go-single` (témoin, non classé) | 2.658 | 2.655 – 2.659 | 2.655 | 2.659 | 2.657 | 2.1 |
-| `zig-single` (témoin, non classé) | 2.675 | 2.674 – 2.676 | 2.674 | 2.676 | 2.667 | 2.2 |
-| `rust-single` (témoin, non classé) | 2.680 | 2.680 – 2.680 | 2.680 | 2.680 | 2.672 | 2.1 |
-| `csharp-single` (témoin, non classé) | 2.784 | 2.780 – 2.789 | 2.780 | 2.789 | 2.813 | 35.1 |
-| `java-single` (témoin, non classé) | 2.806 | 2.740 – 2.809 | 2.740 | 2.809 | 2.880 | 41.3 |
+| `tenor-opt` | 0.410 | 0.410 – 0.411 | 0.410 | 0.411 | 1.212 | 4.8 |
+| `tenor` (témoin, non classé) | 0.643 | 0.642 – 0.643 | 0.642 | 0.643 | 1.213 | 4.6 |
+| `c-opt` | 0.856 | 0.856 – 0.856 | 0.856 | 0.856 | 2.548 | 4.1 |
+| `nim-opt` | 0.866 | 0.866 – 0.866 | 0.866 | 0.866 | 2.576 | 4.4 |
+| `go-opt` | 0.885 | 0.885 – 0.886 | 0.885 | 0.886 | 2.633 | 4.0 |
+| `rust-opt` | 0.886 | 0.886 – 0.887 | 0.886 | 0.887 | 2.639 | 4.2 |
+| `zig-opt` | 0.886 | 0.886 – 0.887 | 0.886 | 0.887 | 2.636 | 5.1 |
+| `csharp-opt` | 0.968 | 0.967 – 0.968 | 0.967 | 0.968 | 2.744 | 33.3 |
+| `java-opt` | 0.993 | 0.990 – 1.004 | 0.990 | 1.004 | 2.832 | 43.4 |
+| `tenor-single` (témoin, non classé) | 1.202 | 1.201 – 1.202 | 1.201 | 1.202 | 1.198 | 2.7 |
+| `c` (témoin, non classé) | 1.423 | 1.423 – 1.424 | 1.423 | 1.424 | 2.527 | 4.1 |
+| `nim` (témoin, non classé) | 1.456 | 1.456 – 1.457 | 1.456 | 1.457 | 2.574 | 4.4 |
+| `rust` (témoin, non classé) | 1.475 | 1.474 – 1.475 | 1.474 | 1.475 | 2.625 | 4.1 |
+| `zig` (témoin, non classé) | 1.480 | 1.480 – 1.480 | 1.480 | 1.480 | 2.642 | 5.1 |
+| `go` (témoin, non classé) | 1.481 | 1.480 – 1.482 | 1.480 | 1.482 | 2.638 | 4.0 |
+| `csharp` (témoin, non classé) | 1.571 | 1.570 – 1.577 | 1.570 | 1.577 | 2.736 | 33.1 |
+| `java` (témoin, non classé) | 1.608 | 1.606 – 1.621 | 1.606 | 1.621 | 2.890 | 45.0 |
+| `nim-single` (témoin, non classé) | 2.578 | 2.577 – 2.580 | 2.577 | 2.580 | 2.571 | 2.2 |
+| `c-single` (témoin, non classé) | 2.623 | 2.623 – 2.623 | 2.623 | 2.623 | 2.617 | 2.2 |
+| `go-single` (témoin, non classé) | 2.633 | 2.633 – 2.634 | 2.633 | 2.634 | 2.633 | 2.1 |
+| `rust-single` (témoin, non classé) | 2.645 | 2.645 – 2.646 | 2.645 | 2.646 | 2.639 | 2.1 |
+| `zig-single` (témoin, non classé) | 2.648 | 2.648 – 2.648 | 2.648 | 2.648 | 2.641 | 2.2 |
+| `csharp-single` (témoin, non classé) | 2.760 | 2.760 – 2.761 | 2.760 | 2.761 | 2.790 | 35.1 |
+| `java-single` (témoin, non classé) | 2.787 | 2.782 – 2.792 | 2.782 | 2.792 | 2.858 | 41.4 |
 
-Contrôle « Jamais plus lent » (SPEC §5.4) : chaque programme opt contre le plus rapide des programmes single et multi de son langage, mesurés dans les mêmes manches.
+Contrôle « Jamais moins bien en mémoire × temps » (SPEC §5.4) : chaque programme opt contre le meilleur des programmes single et multi de son langage en mémoire × temps, mesurés dans les mêmes manches.
 
-| Programme | Témoin | Rapport | IC 95 % | Verdict |
+| Programme | Témoin | Rapport mémoire × temps | IC 95 % | Verdict |
 |:---|:---|---:|---:|:---|
-| `rust-opt` | `rust` | 0.602 | 0.601 – 0.604 | conforme |
-| `c-opt` | `c` | 0.602 | 0.600 – 0.602 | conforme |
-| `csharp-opt` | `csharp` | 0.615 | 0.612 – 0.616 | conforme |
-| `go-opt` | `go` | 0.598 | 0.597 – 0.599 | conforme |
-| `java-opt` | `java` | 0.620 | 0.615 – 0.627 | conforme |
-| `nim-opt` | `nim` | 0.596 | 0.595 – 0.598 | conforme |
-| `tenor-opt` | `tenor` | 0.637 | 0.634 – 0.639 | conforme |
-| `zig-opt` | `zig` | 0.600 | 0.599 – 0.601 | conforme |
+| `rust-opt` | `rust-single` | 0.656 | 0.643 – 0.665 | conforme |
+| `c-opt` | `c` | 0.590 | 0.566 – 0.605 | conforme |
+| `csharp-opt` | `csharp` | 0.620 | 0.614 – 0.623 | conforme |
+| `go-opt` | `go-single` | 0.636 | 0.616 – 0.637 | conforme |
+| `java-opt` | `java` | 0.595 | 0.592 – 0.603 | conforme |
+| `nim-opt` | `nim-single` | 0.682 | 0.670 – 0.711 | conforme |
+| `tenor-opt` | `tenor` | 0.658 | 0.632 – 0.673 | conforme |
+| `zig-opt` | `zig-single` | 0.776 | 0.769 – 0.803 | conforme |

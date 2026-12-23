@@ -1,8 +1,8 @@
-6 manches (+1 d'échauffement), ordre tiré au hasard à chaque manche (graine 1242673287132916372).
+6 manches en 3 passages sur 3 (2 manches et 1 d'échauffement par passage), ordre tiré au hasard à chaque manche (graine 15602044263391881777).
 
 | Programme | Temps réel, médiane (s) | IC 95 % (s) | Min (s) | Max (s) | Temps CPU, médiane (s) | Mémoire, médiane (Mio) |
 |:---|---:|---:|---:|---:|---:|---:|
-| `csharp` | 1.067 | 1.048 – 1.087 | 1.048 | 1.087 | 1.772 | 171.6 |
-| `tenor` | 1.737 | 1.702 – 1.753 | 1.702 | 1.753 | 3.479 | 178.3 |
-| `go` | 3.571 | 3.516 – 3.600 | 3.516 | 3.600 | 6.974 | 2620.2 |
-| `java` | 13.417 | 12.461 – 14.403 | 12.461 | 14.403 | 39.088 | 1020.3 |
+| `csharp` | 1.062 | 1.039 – 1.116 | 1.039 | 1.116 | 1.780 | 172.6 |
+| `tenor` | 1.751 | 1.705 – 1.772 | 1.705 | 1.772 | 3.531 | 179.1 |
+| `go` | 3.615 | 3.599 – 4.013 | 3.599 | 4.013 | 7.160 | 2620.6 |
+| `java` | 13.386 | 12.861 – 13.876 | 12.861 | 13.876 | 39.101 | 942.0 |

@@ -1,13 +1,14 @@
 // k-nucleotide, opt table (SPEC.md, section 5.4 and annex A.7): the algorithm and the hash table of
-// the single table, with family 1 of section 5.4, standard threads with a free split: the positions
-// of each of the 7 tables (the frequencies of k = 1 and 2, then the 5 motifs) are cut into
-// BENCH_CPU contiguous blocks, each counted into its own table. BENCH_CPU threads take the
-// 7 x BENCH_CPU blocks one by one from an atomic counter, the largest k first. The thread that
-// finishes the last block of a table adds the occupied slots of its blocks 1..BENCH_CPU-1, in slot
-// order, into block 0 (as the multi table does) and writes its lines into its own buffer, while
-// the other threads go on counting; the buffers are printed in order at the end. No other family
-// helps Java here: it has neither constant generics to specialize the loop of k (family 2), nor
-// value types, inlining control or aliasing annotations (families 3 to 5), nor a standard arena
+// the single table, with family 1 of section 5.4, standard threads with a free split: min(BENCH_CPU,
+// 7) threads take the 7 tables (the frequencies of k = 1 and 2, then the 5 motifs) one by one from
+// an atomic counter, the largest k first, each counting a whole table and writing its lines into
+// its own buffer; the buffers are printed in order at the end. Cutting each table into blocks
+// counted apart then merged, as the multi table does, cost more memory × time: the blocks of the
+// large k each hold most of the keys (JOURNAL.md, opt table). Family 8, early release: each table
+// is let go once its lines are written, so that the garbage collector may take it back before the
+// 7 tables are done. No other family helps
+// Java here: it has neither constant generics to specialize the loop of k (family 2), nor value
+// types, inlining control or aliasing annotations (families 3 to 5), nor a standard arena
 // (family 7), and the table already holds its keys and counts in arrays of primitives, unboxed
 // (family 6).
 // The sequence THREE is read from standard input, each letter converted once to a code 0-3; the
@@ -24,7 +25,6 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
-import java.util.concurrent.atomic.AtomicIntegerArray;
 
 public final class KNucleotide {
     /** The hash table of the annex. A slot is empty when its count is 0: every key held has been
@@ -133,32 +133,21 @@ public final class KNucleotide {
 
     /** The lines of the 7 tables, in output order. */
     static StringBuilder[] run(byte[] seq, int nt) throws InterruptedException {
-        // Block b of table task is blocks[task * nt + b], until the last block of the table merges them.
-        Table[] blocks = new Table[7 * nt];
-        AtomicIntegerArray left = new AtomicIntegerArray(7);
-        for (int task = 0; task < 7; task++) left.set(task, nt);
         StringBuilder[] texts = new StringBuilder[7];
         AtomicInteger next = new AtomicInteger();
-        Thread[] threads = new Thread[nt];
-        for (int t = 0; t < nt; t++) {
+        Thread[] threads = new Thread[Math.min(nt, 7)];
+        for (int t = 0; t < threads.length; t++) {
             threads[t] = new Thread(() -> {
-                for (int n; (n = next.getAndIncrement()) < 7 * nt;) {
-                    int task = 6 - n / nt, b = n % nt, k = TASK_K[task];
-                    long positions = Math.max(seq.length - k + 1, 0);
+                // Whole tables, the largest k first: no block to merge, and only one table per
+                // thread alive at a time (JOURNAL.md, knucleotide opt).
+                for (int n; (n = next.getAndIncrement()) < 7;) {
+                    int task = 6 - n, k = TASK_K[task];
                     Table table = new Table(10);
-                    count(seq, k, (int) (positions * b / nt), (int) (positions * (b + 1) / nt), table);
-                    blocks[task * nt + b] = table;
-                    // The thread whose decrement reaches 0 sees the tables stored by the others.
-                    if (left.decrementAndGet(task) > 0) continue;
-                    table = blocks[task * nt];
-                    for (int o = 1; o < nt; o++) {
-                        Table other = blocks[task * nt + o];
-                        for (int j = 0; j < other.counts.length; j++)
-                            if (other.counts[j] != 0) table.add(other.keys[j], other.counts[j]);
-                    }
+                    count(seq, k, 0, Math.max(seq.length - k + 1, 0), table);
                     StringBuilder out = new StringBuilder();
                     if (task < 2) frequencies(out, table, seq.length, k);
                     else occurrences(out, table, MOTIFS[task - 2]);
+                    table = null; // family 8: the table, collectable once its lines are written
                     texts[task] = out;
                 }
             });

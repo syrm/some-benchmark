@@ -1,19 +1,21 @@
-# bignums, opt (SPEC.md, §5.4 and annex A.1): the single program, plus family 1 (standard threads,
-# free split). The rounds run one after the other; inside a round, its four independent
-# computations are taken one by one, longest first, from an atomic counter by min(BENCH_CPU, 4)
-# threads (std/typedthreads, the main thread included), each with its own integers.
-# The computations, on multiprecision naturals, each converted to decimal text: 6000! (f = f * k for
-# k = 2..6000), fib(100000) (a = a + b, then a and b swapped), sqrt(2) to 1000 decimals
-# (s = 2 * 10^2000, x = 14 * 10^999, twelve Newton steps x = (x + s / x) / 2) and e to 1000
-# decimals (term = 10^1010, e = term, then term = term / k and e = e + term for k = 1..459, and
-# e = e / 10^10). The four run r times; the lines of the last round are printed, then the total
-# length of the 4r decimal texts.
+# bignums, opt (SPEC.md, §5.4 and annex A.1): a copy of the single program (nim-single), as §5.4
+# allows when no family gains 3 % of memory × time. The four computations of a round taken from an
+# atomic counter by two threads (family 1) took 1.052 × the single's memory × time in the bench of
+# report v1.10: each thread holds its own integers, which the time gained does not pay back
+# (JOURNAL.md, opt table). The single's description follows.
+#
+# bignums, single (SPEC.md, annex A.1): four computations on multiprecision naturals, each converted
+# to decimal text: 6000! (f = f * k for k = 2..6000), fib(100000) (a = a + b, then a and b
+# swapped), sqrt(2) to 1000 decimals (s = 2 * 10^2000, x = 14 * 10^999, twelve Newton steps
+# x = (x + s / x) / 2) and e to 1000 decimals (term = 10^1010, e = term, then term = term / k and
+# e = e + term for k = 1..459, and e = e / 10^10). The four run r times on one thread; the lines of
+# the last round are printed, then the total length of the 4r decimal texts.
 # The arithmetic is written here: 32-bit limbs in base 2^32, least significant first, no leading
 # zero limb, in a seq; 64-bit intermediate products and carries; one-pass addition, and
 # multiplication and division by a one-limb number; Knuth's algorithm D for the long division;
 # decimal text by repeated division of a copy by 10^9.
 
-import std/[atomics, bitops, cpuinfo, os, strutils, typedthreads]
+import std/[bitops, os, strutils]
 
 type Big = object
   ## A natural number: limbs least significant first, no leading zero limb, empty for zero.
@@ -189,44 +191,15 @@ proc euler(): (string, int) =
   let t = text(e)
   (decimals("e", t), t.len)
 
-type Round = object
-  ## A round: the index of the next computation to take, then the line and the text length of each.
-  next: Atomic[int]
-  lines: array[4, (string, int)]
-
-proc work(round: ptr Round) {.thread.} =
-  ## Takes the computations of the round one by one, longest first, until none is left.
-  while true:
-    case round.next.fetchAdd(1, moRelaxed)
-    of 0: round.lines[1] = fibonacci()
-    of 1: round.lines[0] = factorial()
-    of 2: round.lines[2] = sqrt2()
-    of 3: round.lines[3] = euler()
-    else: break
-
-proc threads(): int =
-  ## BENCH_CPU when it holds a positive number, else the number of processors.
-  try:
-    result = parseInt(getEnv("BENCH_CPU"))
-  except ValueError:
-    result = 0
-  if result <= 0: result = countProcessors()
-  if result <= 0: result = 1
-
 proc main() =
   let r = if paramCount() > 0: parseInt(paramStr(1)) else: 1
-  let spawned = min(threads(), 4) - 1
-  var helpers: array[3, Thread[ptr Round]] # a Thread is reusable once joined
-  var round: Round
+  var last: array[4, (string, int)]
   var digits = 0
   for _ in 1 .. r:
-    round.next.store(0, moRelaxed)
-    for i in 0 ..< spawned: createThread(helpers[i], work, addr round)
-    work(addr round)
-    for i in 0 ..< spawned: joinThread(helpers[i])
-    for computation in round.lines: digits += computation[1]
+    last = [factorial(), fibonacci(), sqrt2(), euler()]
+    for computation in last: digits += computation[1]
   var output = ""
-  for computation in round.lines: output.add(computation[0] & "\n")
+  for computation in last: output.add(computation[0] & "\n")
   output.add("digits: " & $digits & "\n")
   stdout.write(output)
 

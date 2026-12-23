@@ -6,11 +6,13 @@
 // (strings escaped by hand, numbers through strconv's AppendInt and AppendFloat), then drops the
 // tree. Prints the bytes of the 10 texts and the CRC-32 (IEEE, hand-written on a 256-entry table)
 // of the last one.
-// One feature of §5.4, family 1, inside each round, with BENCH_CPU goroutines and contiguous
+// Features of §5.4. Family 1, inside each round, with BENCH_CPU goroutines and contiguous
 // blocks of records: the generator runs on the main goroutine, in order, and keeps its draws (as
 // fasta's multi does); each goroutine builds one block of records from them, appended in order to
 // the records array. The serializer splits an array of at least parMin elements into blocks, each
 // written by its own goroutine into its own buffer, appended in order to the text.
+// Family 8 (early release): the text of the previous round is let go before the next tree is built,
+// so that the garbage collector may take it back.
 package main
 
 import (
@@ -276,6 +278,7 @@ func main() {
 	bytes := 0
 	var last []byte
 	for range 10 {
+		last = nil // the previous text, collectable before the next tree is built
 		tree := build(n, t)
 		text := write(nil, tree, t)
 		bytes += len(text)

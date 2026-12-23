@@ -1,11 +1,9 @@
-// jsonparse, opt table (SPEC.md §5.4, annex A.5): a copy of the single program, as §5.4
-// allows when no family gains 3 %; the trials and their measurements are in JOURNAL.md. The
-// walk of the records split into BENCH_CPU blocks, each on its own thread of a fixed pool
-// (family 1), took 0.990 × the single's time on the bench machine: the parse, sequential,
-// takes most of the time, and the rounds may not run in parallel (§5.4). Splitting the parse
-// itself would need an extra pass over the text to find where the records start, which is
-// more work. Java has no standard arena (family 7), and the -XX options are runtime tuning,
-// which §5.4 forbids. The single's description follows.
+// jsonparse, opt table (SPEC.md §5.4, annex A.5): a copy of the single program (java-single), as
+// §5.4 allows when no family gains 3 % of memory × time. The tree let go once walked (family 8)
+// took 1.001 × the single's memory × time in the bench of report v1.10; the walk split between
+// threads (family 1) took 0.990 × its time, the sequential parse dominating. Java has no standard
+// arena (family 7), and the -XX options are runtime tuning, which §5.4 forbids (JOURNAL.md, opt
+// table). The single's description follows.
 //
 // jsonparse, table single (SPEC.md, annex A.5), Java, no library. The program writes the document of
 // n records itself as compact JSON (members in alphabetical order, every string through an escaping

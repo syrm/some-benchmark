@@ -1,15 +1,15 @@
-// nbody, opt table (SPEC.md §5.4): a copy of the single program (zig-single), as §5.4 allows when
-// no family gains 3 %; the trials and their measurements are in JOURNAL.md. Each step needs the
-// one before and has only ten pairs, too little to share between threads (family 1); the bodies are
-// already structs in an array, and a structure of arrays was 2.1 times slower in Zig (family 3);
-// advance is already inlined, and its one array leaves noalias nothing to tell (families 4 and 5);
-// the constants are already comptime (family 2).
+// nbody, opt table (SPEC.md §5.4): a copy of the single program (zig-single), as §5.4 allows when no
+// family gains 3 % of memory × time. Each pair computed by a function whose two bodies are noalias
+// pointers (family 5) took 1.044 × the single's memory × time in the bench of report v1.10. Each
+// step needs the one before and has only ten pairs, too little to share between threads (family 1);
+// a structure of arrays was 2.1 times slower in Zig (family 3); the constants are already comptime
+// (family 2) (JOURNAL.md, nbody). The single's description follows.
 //
-// As in the single: five bodies (the Sun, Jupiter, Saturn, Uranus, Neptune), each a struct of
-// seven f64 in an array. The Sun gets the opposite of the total momentum, then n steps of 0.01: the
-// pair loop i < j with one square root per pair updates the velocities, then every position moves.
-// The energy is printed with 9 decimals before and after. Every sum and product is grouped as in
-// the annex.
+// nbody, single table (SPEC.md, annex A.9), on one thread. Five bodies (the Sun, Jupiter, Saturn,
+// Uranus, Neptune), each a struct of seven f64 in an array. The Sun gets the opposite of the total
+// momentum, then n steps of 0.01: the pair loop i < j with one square root per pair updates the
+// velocities, then every position moves. The energy is printed with 9 decimals before and after.
+// Every sum and product is grouped as in the annex.
 
 const std = @import("std");
 

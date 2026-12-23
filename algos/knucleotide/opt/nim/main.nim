@@ -1,14 +1,15 @@
 # k-nucleotide, opt table (SPEC.md, section 5.4 and annex A.7): the algorithm and the hash table of
-# the single table, with two families of section 5.4.
-# - Family 1, standard threads with a free split: the positions of each of the 7 tables (the
-#   frequencies of k = 1 and 2, then the 5 motifs) are cut into BENCH_CPU contiguous blocks, each
-#   counted into its own table. BENCH_CPU threads (std/typedthreads) take the 7 x BENCH_CPU blocks
-#   one by one from an atomic counter (std/atomics), the largest k first. The thread that finishes
-#   the last block of a table adds the occupied slots of its blocks 1..BENCH_CPU-1, in slot order,
-#   into block 0 (as the multi table does), while the other threads go on counting; the main
-#   thread then prints the 7 tables in order.
+# the single table, with three families of section 5.4.
+# - Family 1, standard threads with a free split: min(BENCH_CPU, 7) threads (std/typedthreads) take
+#   the 7 tables (the frequencies of k = 1 and 2, then the 5 motifs) one by one from an atomic
+#   counter (std/atomics), the largest k first, each counting a whole table and writing its lines
+#   into its own string; the strings are printed in order at the end. Cutting each table into
+#   blocks counted apart then merged, as the multi table does, cost more memory × time: the blocks
+#   of the large k each hold most of the keys (JOURNAL.md, opt table).
 # - Family 2: k is a static parameter of the counting loop, so that the compiler specializes the
 #   loop of k of each table.
+# - Family 8, early release: each table is freed as soon as its lines are written, instead of
+#   living until the 7 tables are printed.
 # The sequence THREE is read from standard input, each letter converted once to a code 0-3; the
 # key of every k-mer is recomputed at each position by a loop of k (key * 4 + code, 64 bits). The
 # hash table is the one the annex imposes, written here: open addressing, uint64 keys and uint32
@@ -84,7 +85,7 @@ proc byCount(a, b: (uint64, uint32)): int =
   ## By count, decreasing, then by key, increasing (the alphabetical order of the k-mers).
   if a[1] != b[1]: cmp(b[1], a[1]) else: cmp(a[0], b[0])
 
-proc frequencies(table: Table, seqLen, k: int) =
+proc frequencies(dest: var string, table: Table, seqLen, k: int) =
   var entries: seq[(uint64, uint32)]
   for j in 0 ..< table.counts.len:
     if table.counts[j] != 0: entries.add((table.keys[j], table.counts[j]))
@@ -93,13 +94,13 @@ proc frequencies(table: Table, seqLen, k: int) =
   for e in entries:
     var text = newString(k)
     for j in 0 ..< k: text[j] = "ACGT"[int((e[0] shr (2 * (k - 1 - j))) and 3)]
-    stdout.write(text, " ", formatFloat(100.0 * float64(e[1]) / total, ffDecimal, 3), "\n")
-  stdout.write("\n")
+    dest.add(text); dest.add(' '); dest.add(formatFloat(100.0 * float64(e[1]) / total, ffDecimal, 3)); dest.add('\n')
+  dest.add('\n')
 
-proc occurrences(table: Table, motif: string) =
+proc occurrences(dest: var string, table: Table, motif: string) =
   var key = 0'u64
   for c in motif: key = key * 4 + uint64(code(c))
-  stdout.write($table.get(key), "\t", motif, "\t", $table.size, "\n")
+  dest.add($table.get(key)); dest.add('\t'); dest.add(motif); dest.add('\t'); dest.add($table.size); dest.add('\n')
 
 const
   motifs = ["GGT", "GGTA", "GGTATT", "GGTATTTTAATT", "GGTATTTTAATTTATAGT"]
@@ -107,29 +108,24 @@ const
 
 type Shared = object
   dna: seq[uint8]
-  nt: int
-  blocks: seq[Table]  # block b of table task: blocks[task * nt + b]; block 0 gets the merge
-  left: array[7, Atomic[int]]  # the blocks of each table not counted yet
-  next: Atomic[int]  # the next block to count, in the order: largest k first
+  next: Atomic[int]  # the next table to count, in the order: largest k first
+  texts: array[7, string]  # the lines of each table, in output order
 
 proc worker(s: ptr Shared) {.thread.} =
-  let nt = s.nt
+  # Whole tables, the largest k first: no block to merge, and only one table per thread alive at a
+  # time (JOURNAL.md, knucleotide opt).
   while true:
     let n = s.next.fetchAdd(1, moRelaxed)
-    if n >= 7 * nt: break
-    let task = 6 - n div nt
-    let b = n mod nt
+    if n >= 7: break
+    let task = 6 - n
     let k = taskK[task]
-    let positions = max(s.dna.len - k + 1, 0)
     var table = initTable(10)
-    count(s.dna, k, positions * b div nt, positions * (b + 1) div nt, table)
-    s.blocks[task * nt + b] = move table
-    # moAcquireRelease: the thread of the last block sees the tables stored by the others.
-    if s.left[task].fetchSub(1, moAcquireRelease) > 1: continue
-    for o in 1 ..< nt:
-      let other = move s.blocks[task * nt + o]
-      for j in 0 ..< other.counts.len:
-        if other.counts[j] != 0: s.blocks[task * nt].add(other.keys[j], other.counts[j])
+    count(s.dna, k, 0, max(s.dna.len - k + 1, 0), table)
+    var text = ""
+    if task < 2: frequencies(text, table, s.dna.len, k)
+    else: occurrences(text, table, motifs[task - 2])
+    s.texts[task] = move text
+    reset(table)  # family 8: the table, freed once its lines are written
 
 proc threadCount(): int =
   ## BENCH_CPU when it holds a positive number, else the number of logical processors.
@@ -158,16 +154,11 @@ proc readSequence(): seq[uint8] =
 
 proc main() =
   var shared: Shared
-  let nt = threadCount()
-  shared.nt = nt
+  let nt = min(threadCount(), 7)
   shared.dna = readSequence()
-  shared.blocks = newSeq[Table](7 * nt)
-  for task in 0 ..< 7: shared.left[task].store(nt, moRelaxed)
   var workers = newSeq[Thread[ptr Shared]](nt)
   for t in 0 ..< nt: createThread(workers[t], worker, addr shared)
   joinThreads(workers)
-  for task in 0 ..< 7:
-    if task < 2: frequencies(shared.blocks[task * nt], shared.dna.len, taskK[task])
-    else: occurrences(shared.blocks[task * nt], motifs[task - 2])
+  for text in shared.texts: stdout.write(text)
 
 main()

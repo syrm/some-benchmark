@@ -51,15 +51,23 @@ static size_t threads(void) {
     return t > 0 ? (size_t)t : 1;
 }
 
-/* A complete sequence: its header line, then the sequence, filled by nt threads. */
-typedef struct { const unsigned char *header; size_t header_len; const unsigned char *seq; size_t len, nt; } Task;
+/* A complete sequence: its header line, then the sequence, filled by nt threads into out. */
+typedef struct { const unsigned char *header; size_t header_len; const unsigned char *seq; size_t len, nt; unsigned char *out; } Task;
+
+/* A task for the sequence, its output allocated here, on the main thread: a block this large then
+ * gets its own mapping from malloc, given back by free on whichever thread; allocated on a writer
+ * thread, it was carved from that thread's arena, which kept the 51 MB of the first sequence until
+ * the end, +48 MiB of peak RSS (JOURNAL.md, revcomp opt). */
+static Task task_for(const unsigned char *header, size_t header_len, const unsigned char *seq, size_t len, size_t nt) {
+    return (Task){header, header_len, seq, len, nt, malloc(len + (len + LINE - 1) / LINE)};
+}
 
 /* Writes the header, then the reverse complement of the sequence filled by task->nt threads, the
  * calling one included. */
 static void *flush(void *arg) {
     const Task *task = arg;
     size_t nt = task->nt, lines = (task->len + LINE - 1) / LINE;
-    unsigned char *out = malloc(task->len + lines);
+    unsigned char *out = task->out;
     pthread_t th[nt];
     Job jobs[nt];
     for (size_t t = 0; t < nt; t++) {
@@ -97,7 +105,7 @@ int main(void) {
         if (in[pos] == '>') {
             if (started) {
                 if (writing) pthread_join(writer, NULL);
-                task = (Task){in + header, start - header, in + start, end - start, nt > 1 ? nt - 1 : 1};
+                task = task_for(in + header, start - header, in + start, end - start, nt > 1 ? nt - 1 : 1);
                 writing = nt > 1;
                 if (writing) spawn(&writer, flush, &task);
                 else flush(&task);
@@ -112,6 +120,9 @@ int main(void) {
         pos = next;
     }
     if (writing) pthread_join(writer, NULL);
-    if (started) flush(&(Task){in + header, start - header, in + start, end - start, nt});
+    if (started) {
+        Task last = task_for(in + header, start - header, in + start, end - start, nt);
+        flush(&last);
+    }
     return fflush(stdout) != 0 || ferror(stdout);
 }
