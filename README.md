@@ -306,14 +306,14 @@ make bench ALGO=fasta BENCH_PIN=0    # 3 threads, sans épinglage
 
 ### Piles des threads virtuels Tenor : `TENOR_VT_STACK_RESERVE`
 
-`make bench` lance les programmes avec `TENOR_VT_STACK_RESERVE=512K` (le minimum accepté par le
-runtime, au lieu de 1M par défaut). C'est une réserve de pile, pas une mesure de la mémoire
-résidente. Son effet sur le RSS et le temps dépend de la plateforme et de la charge ; comparer
-les deux réglages séparément avant d'en tirer une conclusion. C'est un réglage du runtime,
-comme `GOMAXPROCS` pour Go ; pour mesurer avec le défaut du runtime :
+`make bench` ne fixe pas `TENOR_VT_STACK_RESERVE` : les threads virtuels Tenor gardent la
+réserve de pile par défaut du runtime (1M), comme l'exige la SPEC (§4, règle 5 : pas de réglage
+du runtime, sauf le nombre de processeurs). Une autre valeur (le minimum accepté est 512K) est un
+réglage du runtime hors SPEC, à réserver à l'exploration ; elle est alors notée dans
+`results/ALGO/results*.env` et dans l'environnement affiché par le rapport :
 
 ```sh
-make bench ALGO=threadring TENOR_VT_STACK_RESERVE=1M
+make bench ALGO=threadring TENOR_VT_STACK_RESERVE=512K    # exploration, hors SPEC
 ```
 
 ### Recalibrer les tailles

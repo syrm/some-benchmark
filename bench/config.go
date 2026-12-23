@@ -122,10 +122,12 @@ func loadConfig(root string) (*config, error) {
 	if c.calibrateMS, err = strconv.ParseInt(env("CALIBRATE_MS", "1000"), 10, 64); err != nil || c.calibrateMS <= 0 {
 		return nil, exitf(2, "CALIBRATE_MS must be a positive number: %s", os.Getenv("CALIBRATE_MS"))
 	}
-	// The stack reserve of each Tenor virtual thread: 512K (the smallest accepted) in place of 1M.
-	// The runtime can make part of each stack resident; the RSS and timing effects depend on the
-	// target. Like GOMAXPROCS, this setting is part of the measured configuration.
-	os.Setenv("TENOR_VT_STACK_RESERVE", env("TENOR_VT_STACK_RESERVE", "512K"))
+	// Tenor virtual threads keep the runtime's default stack reserve (SPEC §4, rule 5). The
+	// Makefile exports the variable even when it is empty, and the Tenor runtime refuses to start
+	// on an empty value: an empty one is taken away from the programs' environment.
+	if os.Getenv("TENOR_VT_STACK_RESERVE") == "" {
+		os.Unsetenv("TENOR_VT_STACK_RESERVE")
+	}
 	return c, nil
 }
 

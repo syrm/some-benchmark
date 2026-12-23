@@ -36,7 +36,7 @@ fn table_of(seq: &[u8], k: usize) -> HashMap<u64, u32> {
 
 fn frequencies(out: &mut impl Write, seq: &[u8], k: usize) -> io::Result<()> {
     let table = table_of(seq, k);
-    let mut entries: Vec<(u64, u32)> = table.into_iter().collect();
+    let mut entries: Vec<(u64, u32)> = table.iter().map(|(&key, &n)| (key, n)).collect();
     entries.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
     let total = (seq.len() + 1).saturating_sub(k) as f64;
     for (key, n) in entries {

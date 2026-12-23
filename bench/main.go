@@ -70,8 +70,9 @@ FORCE (1: build every program and profile every program again, even those up to 
 program is built again only when its files, its toolchain or the build rules change; bench always
 measures every table, after erasing the previous results of the algorithm, or of TABLE), SMOKE (1: the fastest bench, one round without warmup; same results files
 and report, a trend rather than a precise measurement),
-TENOR_VT_STACK_RESERVE (default 512K: stack reserve of each Tenor virtual thread, part of the
-measured configuration like GOMAXPROCS; 1M for the runtime's default).
+TENOR_VT_STACK_RESERVE (unset by default: Tenor virtual threads keep the runtime's default stack
+reserve, as SPEC §4 rule 5 requires; any value is a runtime tuning outside the SPEC, recorded in
+results*.env).
 
 BENCH_CPU=N: every multithreaded program reads BENCH_CPU in place of its processor count; the
 runtimes get the same number (OMP_NUM_THREADS, RAYON_NUM_THREADS, GOMAXPROCS, TOKIO_WORKER_THREADS,

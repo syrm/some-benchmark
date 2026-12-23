@@ -100,8 +100,12 @@ Un programme doit :
    `new BigDecimal(x).setScale(d, RoundingMode.HALF_EVEN)`.
 8. Hors opt, laisser à chaque tampon sa **durée de vie naturelle** : un tampon que nomme
    l'annexe (entrée, séquence, texte, arbre…) vit jusqu'à la fin de la portée où le pseudo-code
-   le crée. Le programme n'en avance pas la libération : ni `free` anticipé, ni `drop`, ni
-   transfert de propriété (`move`, paramètre `sink`, fonction qui consomme le tampon) pour le
+   le crée. Une fonction du pseudo-code est une portée : un tampon qu'elle crée sans le renvoyer
+   (l'entrée de `lire_séquence` en knucleotide) est libéré à sa fin, par le mécanisme par défaut
+   du langage (fin de portée en Rust et en Nim, `free` ou `defer` en C et en Zig, ramasse-miettes
+   ailleurs), ni avant ni jamais. Le programme n'en avance pas la libération : ni `free`
+   anticipé, ni `drop`, ni transfert de propriété (`move`, paramètre `sink`, fonction qui
+   consomme le tampon, comme `into_iter()` en Rust) pour le
    libérer plus tôt, ni référence lâchée (`= nil`, `= null`, `wasMoved`), ni ramasse-miettes
    forcé (`runtime.GC()`, `System.gc()`, `GC.Collect()`). Seules exceptions : une libération
    écrite dans le pseudo-code (`libérer` de binarytrees et jsonparse), et la valeur qu'une
@@ -1555,10 +1559,15 @@ fréquences(k) :
     pour chacune : "{k-mer} {(100 * compte) / total, en flottant 64 bits, %.3f}\n"
     puis "\n"
 
+lire_séquence :
+    entrée = toute l'entrée standard
+    renvoyer seq = les lignes qui suivent la ligne commençant par ">THREE", jusqu'à la ligne
+    suivante commençant par '>' ou la fin, sans '\n', chaque lettre convertie une seule fois par
+    code(), minuscule ou majuscule : seq est un tableau d'octets 0 à 3
+    -- entrée est libérée à la fin de lire_séquence, seq vit jusqu'à la fin de main (§4.8)
+
 main :
-    lire toute l'entrée standard ; seq = les lignes qui suivent la ligne commençant par ">THREE",
-    jusqu'à la ligne suivante commençant par '>' ou la fin, sans '\n', chaque lettre convertie une
-    seule fois par code(), minuscule ou majuscule : seq est un tableau d'octets 0 à 3
+    seq = lire_séquence()
     fréquences(1) ; fréquences(2)
     pour m dans GGT, GGTA, GGTATT, GGTATTTTAATT, GGTATTTTAATTTATAGT :
         table = table_de(seq, longueur de m) ; afficher "{chercher(table, clé de m)}\t{m}\t{nombre de clés de table}\n"
@@ -1682,10 +1691,15 @@ fréquences(k) :
     pour chacune : "{k-mer} {(100 * compte) / total, en flottant 64 bits, %.3f}\n"
     puis "\n"
 
+lire_séquence :
+    entrée = toute l'entrée standard
+    renvoyer seq = les lignes qui suivent la ligne commençant par ">THREE", jusqu'à la ligne
+    suivante commençant par '>' ou la fin, sans '\n', chaque lettre convertie une seule fois par
+    code(), minuscule ou majuscule : seq est un tableau d'octets 0 à 3
+    -- entrée est libérée à la fin de lire_séquence, seq vit jusqu'à la fin de main (§4.8)
+
 main :
-    lire toute l'entrée standard ; seq = les lignes qui suivent la ligne commençant par ">THREE",
-    jusqu'à la ligne suivante commençant par '>' ou la fin, sans '\n', chaque lettre convertie une
-    seule fois par code(), minuscule ou majuscule : seq est un tableau d'octets 0 à 3
+    seq = lire_séquence()
     fréquences(1) ; fréquences(2)
     pour m dans GGT, GGTA, GGTATT, GGTATTTTAATT, GGTATTTTAATTTATAGT :
         table = table_de(seq, longueur de m) ; afficher "{table[clé de m] ou 0}\t{m}\t{nombre de clés de table}\n"

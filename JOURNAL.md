@@ -1111,3 +1111,43 @@ Second essai réussi (3 passages, foreign, report, 4 min 43 s). Les copies ident
 montrent l'effet : c-opt, copie de c-single, avait après le seul passage 1 un ratio de 1.058 avec un
 IC de 1.053 à 1.063, qui excluait 1 pour un même programme ; après les trois passages, 0.991 avec
 un IC de 0.963 à 1.058. Les résultats de l'essai ont été remplacés par ceux du report v1.10.
+
+### Configuration par défaut et durée de vie des tampons : trois corrections (2026-12-23)
+
+Trois écarts à la SPEC relevés en relisant le banc et knucleotide. Aucune mesure n'a été refaite :
+les résultats publiés de threadring et virtualthreads (pile Tenor) et de knucleotide (Zig) ont été
+pris avant ces corrections et sont à remesurer.
+
+- **Pile des threads virtuels Tenor.** Depuis le 2026-12-15, le banc fixait
+  `TENOR_VT_STACK_RESERVE=512K` (le minimum accepté par le runtime) au lieu du défaut de 1M, en le
+  comparant à `GOMAXPROCS`. C'est un réglage du runtime propre à un seul langage : il contredit le
+  §4, règle 5 (seule exception, le nombre de processeurs), et la « configuration par défaut de leur
+  runtime » qu'imposent les annexes threadring et virtualthreads, justement là où la taille d'une
+  tâche est mesurée. Aucune décision du journal ne l'accordait. **Correction** : le banc ne fixe
+  plus la variable (`bench/config.go`), l'aide de `bench/main.go` et le `README.md` le disent ; une
+  valeur donnée à la main reste possible, hors SPEC, et notée dans `results*.env`. Le test de
+  `bench/main_test.go` vérifie que la variable n'apparaît plus dans l'environnement du run.
+  **Régression trouvée par `make check`** : le Makefile exporte la variable même vide, et le
+  runtime Tenor refuse de démarrer sur une valeur vide (`TENOR_VT_STACK_RESERVE="": expected bytes
+  from 512K to 1G`, code 70) ; tous les programmes Tenor échouaient. Le banc retire maintenant une
+  valeur vide de l'environnement des programmes, et un programme factice du test échoue s'il la
+  reçoit (le test échoue sans la correction).
+- **knucleotide eco-single, Rust.** `fréquences` consommait sa table par `table.into_iter()` pour
+  en tirer les entrées : la table était libérée avant le tri et l'écriture, alors que le §4.8
+  interdit la « fonction qui consomme le tampon ». Effet négligeable (k = 1 et 2 : 16 entrées au
+  plus ; le pic vient des tables des motifs). **Correction** : `table.iter()`, comme le single
+  Rust ; la table vit jusqu'à la fin de `fréquences`.
+- **knucleotide, Zig (single, multi, eco-single).** L'entrée brute n'était jamais libérée : passée
+  à `readSequence(input)` sans `free`, elle restait allouée jusqu'à la fin du processus, et le pic de
+  RSS la comptait en plus des tables k = 12 et 18. Les sept autres langages la libèrent en sortant
+  de leur fonction de lecture (constaté le 2026-12-22, « Durée de vie des tampons »). **SPEC
+  précisée** : le pseudo-code de knucleotide (single, eco-single ; le multi reprend le single) lit
+  l'entrée dans une fonction `lire_séquence`, qui libère l'entrée à sa fin et renvoie `seq` ; le
+  §4.8 dit qu'une fonction du pseudo-code est une portée, et qu'un tampon qu'elle crée sans le
+  renvoyer est libéré à sa fin par le mécanisme par défaut du langage, « ni avant ni jamais ». Il
+  cite aussi `into_iter()` comme fonction qui consomme le tampon. **Correction** : `readSequence`
+  reçoit le lecteur, lit l'entrée et la libère par `defer allocator.free(input)`, comme en C.
+  zig-opt n'est pas touché : il libère déjà l'entrée plus tôt (famille 8).
+
+Vérifié : `go vet`, `gofmt` et `go test` de `bench/` ; `zig fmt --check` ; `make check
+ALGO=knucleotide` sur `input.txt` et à la taille du banc, tous les tableaux, sans échec.

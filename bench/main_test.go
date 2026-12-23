@@ -39,7 +39,8 @@ func repo(t *testing.T, sizes string, files map[string]string) string {
 	}
 	t.Chdir(root)
 	root, _ = filepath.EvalSymlinks(root) // the root bench finds (macOS: /var is /private/var)
-	for _, v := range []string{"BENCH_CPU", "FILTER", "LANGS", "TABLE", "ARGS_SINGLE", "ARGS_OPT", "BENCH_EXPECTED", "MAX_TIME", "BENCH_RUNS", "BENCH_SEED", "SMOKE", "BENCH_PASSES", "BENCH_PASS"} {
+	for _, v := range []string{"BENCH_CPU", "FILTER", "LANGS", "TABLE", "ARGS_SINGLE", "ARGS_OPT", "BENCH_EXPECTED", "MAX_TIME", "BENCH_RUNS", "BENCH_SEED", "SMOKE", "BENCH_PASSES", "BENCH_PASS",
+		"TENOR_VT_STACK_RESERVE"} { // empty, as the Makefile exports it
 		t.Setenv(v, "")
 	}
 	return root
@@ -167,6 +168,8 @@ func TestBench(t *testing.T) {
 		"algos/demo/bin/rust-eco.run":     "echo\n",
 		"algos/demo/bin/c-eco-single.run": "echo\n",
 		"mocks/flaky":                     flaky,
+		// Like the Tenor runtime, which refuses an empty TENOR_VT_STACK_RESERVE.
+		"mocks/no-reserve": "#!/bin/sh\n[ -z \"${TENOR_VT_STACK_RESERVE+set}\" ] || exit 70\necho\n",
 	})
 	bin := filepath.Join(root, "algos/demo/bin")
 	res := filepath.Join(root, "results/demo") // the results, out of bin/
@@ -189,6 +192,8 @@ func TestBench(t *testing.T) {
 	for _, l := range []string{"rust", "c", "go"} {
 		write(t, bin+"/"+l+".run", "echo\n")
 	}
+	// The TENOR_VT_STACK_RESERVE that the Makefile exports empty does not reach the programs.
+	write(t, bin+"/go.run", root+"/mocks/no-reserve\n")
 	t.Setenv("BENCH_RUNS", "5")
 	if c := code("bench", "demo"); c != 2 {
 		t.Errorf("BENCH_RUNS under 6: %d, want 2", c)
@@ -233,8 +238,9 @@ func TestBench(t *testing.T) {
 		read(t, res+"/results-eco-multi.size") != "args: 100\n" || read(t, res+"/results-eco-single.size") != "args: 10\n" {
 		t.Error("sizes")
 	}
-	if !strings.Contains(read(t, res+"/results-multi.env"), "TENOR_VT_STACK_RESERVE=512K\n") {
-		t.Error("run environment")
+	// The runtime keeps its default: bench sets no stack reserve for Tenor (SPEC §4, rule 5).
+	if strings.Contains(read(t, res+"/results-multi.env"), "TENOR_VT_STACK_RESERVE") {
+		t.Errorf("run environment:\n%s", read(t, res+"/results-multi.env"))
 	}
 	// No program selected, or every one failed: nothing measured, nothing written.
 	write(t, bin+"/rust.run", "false\n")

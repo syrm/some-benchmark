@@ -104,8 +104,11 @@ fn occurrences(out: *std.Io.Writer, seq: []const u8, motif: []const u8) !void {
     try out.print("{d}\t{s}\t{d}\n", .{ table.get(key) orelse 0, motif, table.count() });
 }
 
-/// The lines after the one that starts with ">THREE", up to the next '>' line, as codes 0-3.
-fn readSequence(input: []const u8) ![]u8 {
+/// Reads all of standard input and returns the lines after the one that starts with ">THREE", up to
+/// the next '>' line, as codes 0-3. The input is freed on return (SPEC.md §4.8, annex A.7).
+fn readSequence(reader: *std.Io.Reader) ![]u8 {
+    const input = try reader.allocRemaining(allocator, .unlimited);
+    defer allocator.free(input);
     const seq = try allocator.alloc(u8, input.len);
     var len: usize = 0;
     var inside = false;
@@ -127,7 +130,7 @@ fn readSequence(input: []const u8) ![]u8 {
 pub fn main(init: std.process.Init) !void {
     var stdin_buffer: [1 << 16]u8 = undefined;
     var stdin_reader = std.Io.File.stdin().readerStreaming(init.io, &stdin_buffer);
-    const seq = try readSequence(try stdin_reader.interface.allocRemaining(allocator, .unlimited));
+    const seq = try readSequence(&stdin_reader.interface);
     var stdout_buffer: [1 << 16]u8 = undefined;
     var stdout_writer = std.Io.File.stdout().writerStreaming(init.io, &stdout_buffer);
     const out = &stdout_writer.interface;
