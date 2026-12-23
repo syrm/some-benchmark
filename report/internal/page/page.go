@@ -22,7 +22,7 @@ import (
 )
 
 // Version of the report, shown on the page.
-const Version = "1.10"
+const Version = "1.11"
 
 // Langs are the languages, in the order of the columns: key and name.
 var Langs = [][2]string{{"tenor", "Tenor"}, {"c", "C"}, {"rust", "Rust"}, {"zig", "Zig"}, {"nim", "Nim"},

@@ -1,15 +1,15 @@
-6 manches en 3 passages sur 3 (2 manches et 1 d'échauffement par passage), ordre tiré au hasard à chaque manche (graine 4427651724424581685).
+6 manches en 3 passages sur 3 (2 manches et 1 d'échauffement par passage), ordre tiré au hasard à chaque manche (graine 5107934234609849120).
 
 | Programme | Temps réel, médiane (s) | IC 95 % (s) | Min (s) | Max (s) | Temps CPU, médiane (s) | Mémoire, médiane (Mio) |
 |:---|---:|---:|---:|---:|---:|---:|
-| `tenor-eco-single` | 0.975 | 0.972 – 0.976 | 0.972 | 0.976 | 0.971 | 53.6 |
-| `rust-eco-single` | 2.344 | 2.338 – 2.352 | 2.338 | 2.352 | 2.335 | 55.3 |
-| `zig-eco-single` | 3.833 | 3.831 – 3.835 | 3.831 | 3.835 | 3.821 | 82.4 |
-| `go-eco-single` | 6.223 | 6.174 – 6.260 | 6.174 | 6.260 | 6.196 | 120.4 |
-| `java-jackson-eco-single` | 9.331 | 9.111 – 9.613 | 9.111 | 9.613 | 9.270 | 557.8 |
-| `java-gson-eco-single` | 9.402 | 9.234 – 9.597 | 9.234 | 9.597 | 9.348 | 909.2 |
-| `nim-eco-single` | 9.888 | 9.869 – 9.917 | 9.869 | 9.917 | 9.857 | 669.2 |
-| `csharp-eco-single` | 12.074 | 11.514 – 12.281 | 11.514 | 12.281 | 12.021 | 357.8 |
-| `c-json-c-eco-single` | 12.132 | 12.019 – 12.243 | 12.019 | 12.243 | 12.094 | 441.9 |
-| `c-jansson-eco-single` | 14.248 | 14.083 – 14.431 | 14.083 | 14.431 | 14.206 | 233.4 |
-| `c-json-glib-eco-single` | 22.510 | 22.469 – 22.540 | 22.469 | 22.540 | 22.443 | 353.5 |
+| `tenor-eco-single` | 0.974 | 0.973 – 0.976 | 0.973 | 0.976 | 0.971 | 53.6 |
+| `rust-eco-single` | 2.345 | 2.336 – 2.349 | 2.336 | 2.349 | 2.337 | 55.3 |
+| `zig-eco-single` | 3.834 | 3.832 – 3.835 | 3.832 | 3.835 | 3.824 | 82.4 |
+| `go-eco-single` | 6.193 | 6.179 – 6.224 | 6.179 | 6.224 | 6.168 | 120.4 |
+| `java-jackson-eco-single` | 9.436 | 9.149 – 9.616 | 9.149 | 9.616 | 9.375 | 585.4 |
+| `java-gson-eco-single` | 9.504 | 9.468 – 9.983 | 9.468 | 9.983 | 9.451 | 997.0 |
+| `nim-eco-single` | 9.897 | 9.873 – 9.927 | 9.873 | 9.927 | 9.868 | 669.3 |
+| `c-json-c-eco-single` | 12.091 | 11.959 – 12.143 | 11.959 | 12.143 | 12.055 | 441.9 |
+| `csharp-eco-single` | 12.283 | 12.045 – 12.361 | 12.045 | 12.361 | 12.230 | 356.2 |
+| `c-jansson-eco-single` | 14.380 | 14.022 – 14.540 | 14.022 | 14.540 | 14.340 | 233.4 |
+| `c-json-glib-eco-single` | 22.517 | 22.477 – 22.566 | 22.477 | 22.566 | 22.449 | 353.5 |

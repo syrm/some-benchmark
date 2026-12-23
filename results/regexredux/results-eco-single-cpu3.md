@@ -1,12 +1,11 @@
-6 manches en 3 passages sur 3 (2 manches et 1 d'échauffement par passage), ordre tiré au hasard à chaque manche (graine 6311092536448891797).
+6 manches en 3 passages sur 3 (2 manches et 1 d'échauffement par passage), ordre tiré au hasard à chaque manche (graine 6010657092807076050).
 
 | Programme | Temps réel, médiane (s) | IC 95 % (s) | Min (s) | Max (s) | Temps CPU, médiane (s) | Mémoire, médiane (Mio) |
 |:---|---:|---:|---:|---:|---:|---:|
-| `tenor-eco-single` | 0.662 | 0.659 – 0.663 | 0.659 | 0.663 | 0.659 | 76.5 |
-| `rust-eco-single` | 1.246 | 1.243 – 1.266 | 1.243 | 1.266 | 1.242 | 124.8 |
-| `c-eco-single` | 10.365 | 10.347 – 10.427 | 10.347 | 10.427 | 10.339 | 123.2 |
-| `zig-eco-single` | 10.384 | 10.374 – 10.395 | 10.374 | 10.395 | 10.359 | 125.7 |
-| `java-eco-single` | 14.334 | 14.091 – 14.425 | 14.091 | 14.425 | 14.279 | 592.3 |
-| `csharp-eco-single` | 23.909 | 23.706 – 24.423 | 23.706 | 24.423 | 23.849 | 425.4 |
-| `nim-eco-single` | 30.747 | 30.723 – 31.391 | 30.723 | 31.391 | 30.679 | 162.7 |
-| `go-eco-single` | 36.668 | 36.649 – 36.757 | 36.649 | 36.757 | 36.572 | 145.6 |
+| `tenor-eco-single` | 0.659 | 0.657 – 0.661 | 0.657 | 0.661 | 0.657 | 76.6 |
+| `rust-eco-single` | 1.247 | 1.244 – 1.251 | 1.244 | 1.251 | 1.243 | 124.8 |
+| `c-eco-single` | 10.360 | 10.346 – 10.373 | 10.346 | 10.373 | 10.334 | 123.2 |
+| `zig-eco-single` | 10.381 | 10.376 – 10.472 | 10.376 | 10.472 | 10.355 | 125.7 |
+| `java-eco-single` | 14.302 | 14.224 – 14.363 | 14.224 | 14.363 | 14.249 | 598.3 |
+| `csharp-eco-single` | 23.867 | 23.639 – 24.535 | 23.639 | 24.535 | 23.809 | 425.3 |
+| `nim-eco-single` | 30.880 | 30.754 – 32.209 | 30.754 | 32.209 | 30.812 | 162.7 |
