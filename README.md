@@ -148,7 +148,7 @@ Les cibles du `Makefile` appellent le programme Go de `bench/`, compilé une foi
 | `bench/check.go`, `measure.go`, `calibrate.go`, `foreign.go` | vérification des sorties, mesure en manches (`rounds.go`), description de la machine (`machine.go`), calibrage des tailles, profils `perf` |
 | `bench/internal/build` | compilation de chaque langage |
 | `bench/internal/suite` | algorithmes, programmes, labels, `bench-sizes.txt` |
-| `bench/internal/proc` | lancement des programmes (limite de temps, épinglage des CPU) |
+| [`github.com/syrm/roundbench`](https://github.com/syrm/roundbench) `proc`, `runner` | lancement des programmes (limite de temps, épinglage des CPU, lanceur Zig) et mesure en manches entrelacées : dépendance Go de `bench/` (`bench/go.mod`) |
 | `bench/internal/foreign` | part du temps CPU dans les bibliothèques d'autres langages |
 
 `make test-bench` lance `go vet` et `go test` de `bench/` : vérification des sorties, mesure (avec
@@ -236,7 +236,7 @@ temps mesuré : une seule sortie fausse, un échec ou un dépassement de `MAX_TI
 du tableau. L'environnement reçoit une variable `BENCH_PAD` de 0 à 4 096 octets, tirée à chaque
 exécution, et l'ASLR reste active. Le temps réel, les temps utilisateur et système et le pic de RSS
 (`ru_maxrss`) du programme sont relevés à chaque exécution. Le programme est lancé par un lanceur en Zig
-(`bench/internal/proc/launcher/launch.zig`, compilé par zig dans `bench/bin/` au premier bench : statique, sans
+(`proc/launcher/launch.zig` de roundbench, compilé par zig dans `bench/bin/` au premier bench : statique, sans
 libc, environ 3 Kio), qui le crée par un vrai `fork()` et rapporte son `wait4`. Lancé directement par Go (vfork),
 son `ru_maxrss` serait le maximum de son pic et de celui du banc, environ 8 Mio : on ne peut pas le soustraire, et
 la mémoire des petits programmes serait fausse. Le lanceur n'y laisse que ses propres pages, quelques Kio. La graine du tirage (`BENCH_SEED`

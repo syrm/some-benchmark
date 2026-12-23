@@ -8,7 +8,7 @@ import (
 	"regexp"
 	"strings"
 
-	"somebenchmark/bench/internal/proc"
+	"github.com/syrm/roundbench/proc"
 	"somebenchmark/bench/internal/ui"
 )
 

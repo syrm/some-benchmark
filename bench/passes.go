@@ -7,7 +7,7 @@ import (
 	"strings"
 	"time"
 
-	"somebenchmark/bench/internal/proc"
+	"github.com/syrm/roundbench/proc"
 )
 
 // The passes of a table (SPEC §9.1, point 2): BENCH_PASSES shares the rounds of a table out between

@@ -80,7 +80,7 @@ else
 build: build-$(ALGO)
 endif
 
-$(BENCH): $(shell find bench -name '*.go') bench/go.mod
+$(BENCH): $(shell find bench -name '*.go') bench/go.mod bench/go.sum
 	go -C bench build -o bin/bench .
 
 $(addprefix build-,$(ALGOS)): $(BENCH)

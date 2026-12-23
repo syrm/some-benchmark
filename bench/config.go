@@ -9,8 +9,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/syrm/roundbench/proc"
 	"somebenchmark/bench/internal/build"
-	"somebenchmark/bench/internal/proc"
 	"somebenchmark/bench/internal/suite"
 	"somebenchmark/bench/internal/ui"
 )

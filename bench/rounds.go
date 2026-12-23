@@ -3,16 +3,15 @@ package main
 import (
 	"encoding/json"
 	"fmt"
-	"math"
-	"math/rand/v2"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
-	"syscall"
 	"time"
 
-	"somebenchmark/bench/internal/proc"
+	"github.com/syrm/roundbench/proc"
+	"github.com/syrm/roundbench/runner"
+	"github.com/syrm/roundbench/stats"
 	"somebenchmark/bench/internal/suite"
 	"somebenchmark/bench/internal/ui"
 )
@@ -36,7 +35,7 @@ import (
 // Kalibera and Jones, 2013), so that they take that variation in.
 
 // maxPad is the largest padding of the environment, in bytes.
-const maxPad = 4096
+const maxPad = runner.MaxPad
 
 // minRounds is the number of rounds of SPEC §9.1 (at least 10, 6 for the moment: the fewest with a
 // 95 % interval of the median, 96.9 % from the fastest to the slowest); BENCH_RUNS may ask for more.
@@ -52,7 +51,6 @@ type measurement struct {
 	PerPass  int // counted rounds of each pass
 	Warmup   int // of each pass
 	Start    time.Time
-	Out      string // directory of the outputs
 	Results  []*programRuns
 	Table    string       // the table measured
 	NoASLR   bool         // runs without address space randomization: the empty program only (SPEC §9.1, point 3)
@@ -67,32 +65,17 @@ type programRuns struct {
 	runs []runSample
 }
 
-type runSample struct {
-	proc.Sample
-	Round, Order, Pad int
-	Pass              int // 1 to Passes
-}
+type runSample = runner.Sample
 
 // rounds measures the programs t admitted, on the workload w: pass number pass of passes, its
 // perPass counted rounds numbered from (pass-1) × perPass, the order and padding drawn from seed
-// (0: a new one) and the pass.
+// (0: a new one) and the pass (runner.Measure).
 func (s *session) rounds(w workload, t *trial, tmp string, seed uint64, pass, passes, perPass int) (*measurement, error) {
-	m := &measurement{Seed: seed, Rounds: perPass, Passes: passes, Done: 1, PerPass: perPass, Warmup: 1,
-		Start: time.Now().UTC(), NoASLR: s.algo.Name == startupAlgo}
+	m := &measurement{Rounds: perPass, Passes: passes, Done: 1, PerPass: perPass, Warmup: 1,
+		NoASLR: s.algo.Name == startupAlgo}
 	if s.smoke {
 		m.Warmup = 0
 	}
-	if m.Seed == 0 {
-		m.Seed = rand.Uint64()
-	}
-	// Pass 1 draws as a measurement in one pass; every other pass on a stream of its own.
-	rng := rand.New(rand.NewPCG(m.Seed, 0x9e3779b97f4a7c15+uint64(pass-1)))
-	dir, err := memDir(tmp)
-	if err != nil {
-		return nil, err
-	}
-	defer os.RemoveAll(dir)
-	m.Out = dir
 	// Every run goes through the launcher, so that its peak resident set is the program's alone.
 	launcher, err := proc.Launcher(filepath.Join(s.root, "bench", "bin"))
 	if err != nil {
@@ -102,118 +85,42 @@ func (s *session) rounds(w workload, t *trial, tmp string, seed uint64, pass, pa
 	if err != nil {
 		return nil, err
 	}
-	live := map[string]*programRuns{}
-	for _, r := range t.measured {
-		p := &programRuns{run: r, cmd: strings.TrimSpace(r.Command + " " + w.args)}
-		m.Results = append(m.Results, p)
-		live[r.Label] = p
+	cmds := make([]runner.Command, len(t.measured))
+	byName := map[string]suite.Run{}
+	for i, r := range t.measured {
+		cmds[i] = runner.Command{Name: r.Label, Argv: append(slices.Clone(s.prefix), r.Argv(w.args)...), Stdin: w.input}
+		byName[r.Label] = r
 	}
-	base := os.Environ()
-	outFile := filepath.Join(dir, "out")
-	total := m.Warmup + m.Rounds
-	first := (pass - 1) * perPass // number of the first counted round of this pass
-	passDesc := ""
+	// Pass 1 draws as a measurement in one pass; every other pass on a stream of its own.
+	o := runner.Options{Warmup: m.Warmup, Rounds: perPass, Seed: seed, Stream: uint64(pass - 1),
+		First: (pass - 1) * perPass, Pass: pass, Timeout: limit, Launcher: launcher, NoASLR: m.NoASLR,
+		Expected: t.hash, TmpDir: tmp, Log: logEvent}
 	if passes > 1 {
-		passDesc = fmt.Sprintf(", pass %d/%d", pass, passes)
+		o.Desc = fmt.Sprintf(", pass %d/%d", pass, passes)
 	}
-	for round := -m.Warmup; round < m.Rounds; round++ {
-		order := slices.Clone(m.Results)
-		rng.Shuffle(len(order), func(i, j int) { order[i], order[j] = order[j], order[i] })
-		ui.Log("%sround %d/%d%s%s%s", ui.Dim, round+m.Warmup+1, total, passDesc, map[bool]string{true: " (warmup)"}[round < 0], ui.Reset)
-		for pos, p := range order {
-			if live[p.run.Label] == nil {
-				continue
-			}
-			pad := rng.IntN(maxPad + 1)
-			env := append(slices.Clone(base), "BENCH_PAD="+strings.Repeat("x", pad))
-			out, err := os.Create(outFile)
-			if err != nil {
-				return nil, err
-			}
-			sample := proc.Measure(append(append([]string{}, s.prefix...), p.run.Argv(w.args)...), w.input, out, limit, env, launcher, m.NoASLR)
-			out.Close()
-			reason := ""
-			switch {
-			case sample.Code == proc.TimedOut:
-				m.slow = append(m.slow, p.run.Label)
-				ui.Log("%sleft out (slower than %ss in round %d): %s%s", ui.Yellow, t.maxTime, round+1, p.run.Label, ui.Reset)
-			case sample.Code != 0:
-				reason = fmt.Sprintf("exit code %d", sample.Code)
-			case t.hash != "":
-				h, err := sha256File(outFile)
-				if err != nil {
-					return nil, err
-				}
-				if h != t.hash {
-					reason = "output differs from the reference"
-				}
-			}
-			if reason != "" {
-				m.failed = append(m.failed, p.run.Label+"\t"+reason)
-				ui.Log("%sleft out (failed in round %d): %s: %s%s", ui.Red, round+1, p.run.Label, reason, ui.Reset)
-			}
-			if sample.Code != 0 || reason != "" {
-				delete(live, p.run.Label)
-				continue
-			}
-			if round >= 0 {
-				p.runs = append(p.runs, runSample{Sample: sample, Round: first + round, Order: pos, Pad: pad, Pass: pass})
-			}
-		}
+	rm, err := runner.Measure(cmds, o)
+	if err != nil {
+		return nil, err
 	}
-	m.Results = slices.DeleteFunc(m.Results, func(p *programRuns) bool { return live[p.run.Label] == nil })
+	m.Seed, m.Start, m.slow, m.failed = rm.Seed, rm.Start, rm.Slow, rm.Failed
+	for _, r := range rm.Results {
+		run := byName[r.Command.Name]
+		m.Results = append(m.Results, &programRuns{run: run, cmd: strings.TrimSpace(run.Command + " " + w.args), runs: r.Runs})
+	}
 	return m, nil
 }
 
-// memDir is a new directory for the outputs of the programs in memory: in /dev/shm, else in the
-// temporary directory of the system when it is a tmpfs, else in dir (with a warning).
-func memDir(dir string) (string, error) {
-	for _, d := range []string{"/dev/shm", os.TempDir()} {
-		var st syscall.Statfs_t
-		if syscall.Statfs(d, &st) == nil && st.Type == 0x01021994 { // TMPFS_MAGIC
-			if out, err := os.MkdirTemp(d, "bench-out."); err == nil {
-				return out, nil
-			}
-		}
-	}
-	ui.Log("%sno tmpfs found: the outputs go to %s%s", ui.Yellow, dir, ui.Reset)
-	return os.MkdirTemp(dir, "out.")
+// logEvent shows a message of runner.Measure, in the colour of its kind.
+func logEvent(e runner.Event, msg string) {
+	color := map[runner.Event]string{runner.Round: ui.Dim, runner.Slow: ui.Yellow, runner.Failed: ui.Red, runner.Warning: ui.Yellow}[e]
+	ui.Log("%s%s%s", color, msg, ui.Reset)
 }
 
 // median of values (sorted in place).
-func median(v []float64) float64 {
-	slices.Sort(v)
-	n := len(v)
-	if n == 0 {
-		return math.NaN()
-	}
-	if n%2 == 1 {
-		return v[n/2]
-	}
-	return (v[n/2-1] + v[n/2]) / 2
-}
+func median(v []float64) float64 { return stats.Median(v) }
 
-// medianCI is the 95 % confidence interval of the median of n runs, as the ranks (1-based) of the
-// sorted runs that bound it: the largest j with P(Bin(n, 1/2) < j) <= 2.5 %, and n+1-j (Hoefler
-// and Belli, SC15). With fewer than 6 runs there is none: 0, 0.
-func medianCI(n int) (int, int) {
-	cum, p := 0.0, math.Pow(0.5, float64(n))
-	j := 0
-	for k := 0; k <= n; k++ {
-		if k > 0 {
-			p *= float64(n-k+1) / float64(k)
-		}
-		if cum+p > 0.025 {
-			break
-		}
-		cum += p
-		j = k + 1
-	}
-	if j < 1 {
-		return 0, 0
-	}
-	return j, n + 1 - j
-}
+// medianCI is the 95 % confidence interval of the median of n runs (stats.MedianCI).
+func medianCI(n int) (int, int) { return stats.MedianCI(n) }
 
 // jsonValue is a value with its unit, as hyperfine exports it.
 type jsonValue struct {
